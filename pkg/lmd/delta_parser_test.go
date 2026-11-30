@@ -50,7 +50,7 @@ func deltaCloneNested[T any](lists [][]T) [][]T {
 	return out
 }
 
-func deltaRestore(row *DataRow, snap deltaRowSnapshot) {
+func deltaRestore(row *DataRow, snap *deltaRowSnapshot) {
 	row.dataString = slices.Clone(snap.strs)
 	row.dataStringList = deltaCloneNested(snap.strLists)
 	row.dataStringLarge = slices.Clone(snap.large)
@@ -66,14 +66,14 @@ func deltaRestore(row *DataRow, snap deltaRowSnapshot) {
 // deltaContent returns the comparable content of all rows, large strings are decompressed.
 func deltaContent(store *DataStore, snaps []deltaRowSnapshot) []any {
 	out := make([]any, 0, len(store.data))
-	for i, row := range store.data {
+	for rowIdx, row := range store.data {
 		large := make([]string, len(row.dataStringLarge))
 		for j := range row.dataStringLarge {
 			large[j] = row.dataStringLarge[j].String()
 		}
 		out = append(out, []any{
 			row.dataString, row.dataStringList, large, row.dataInt, row.dataInt64, row.dataInt64List,
-			row.dataFloat, row.dataServiceMemberList, row.dataInterfaceList, row.lastUpdate != snaps[i].lastUpdated,
+			row.dataFloat, row.dataServiceMemberList, row.dataInterfaceList, row.lastUpdate != snaps[rowIdx].lastUpdated,
 		})
 	}
 
@@ -91,7 +91,7 @@ func deltaSnapshotAll(store *DataStore) []deltaRowSnapshot {
 
 func deltaRestoreAll(store *DataStore, snaps []deltaRowSnapshot) {
 	for i, row := range store.data {
-		deltaRestore(row, snaps[i])
+		deltaRestore(row, &snaps[i])
 	}
 }
 
@@ -107,22 +107,20 @@ var deltaVariants = map[DataType][]string{
 
 // deltaDoc builds the json document of the given rows.
 type deltaDoc struct {
-	store    *DataStore
-	offset   int
-	lastIdx  int // position of last_check in the dynamic columns
-	updIdx   int // position of last_update in the dynamic columns
-	checkCol *Column
-	updCol   *Column
+	store   *DataStore
+	offset  int
+	lastIdx int // position of last_check in the dynamic columns
+	updIdx  int // position of last_update in the dynamic columns
 }
 
 func newDeltaDoc(store *DataStore, offset int) *deltaDoc {
 	doc := &deltaDoc{store: store, offset: offset, lastIdx: -1, updIdx: -1}
-	for i, col := range store.dynamicColumnCache {
+	for colIdx, col := range store.dynamicColumnCache {
 		switch col.Name {
 		case "last_check":
-			doc.lastIdx, doc.checkCol = i, col
+			doc.lastIdx = colIdx
 		case "last_update":
-			doc.updIdx, doc.updCol = i, col
+			doc.updIdx = colIdx
 		}
 	}
 
@@ -142,15 +140,15 @@ func (d *deltaDoc) build(spec deltaRowSpec) string {
 	for _, key := range d.store.table.primaryKey {
 		vals = append(vals, fmt.Sprintf("%q", spec.row.GetStringByName(key)))
 	}
-	for i, col := range d.store.dynamicColumnCache {
-		switch i {
+	for colIdx, col := range d.store.dynamicColumnCache {
+		switch colIdx {
 		case d.lastIdx:
 			vals = append(vals, fmt.Sprintf("%d", spec.row.dataInt64[col.Index]+spec.checkDelta))
 		case d.updIdx:
 			vals = append(vals, fmt.Sprintf("%f", spec.row.dataFloat[col.Index]+spec.updateDelta))
 		default:
 			variants := deltaVariants[col.DataType]
-			vals = append(vals, variants[(spec.variant+i)%len(variants)])
+			vals = append(vals, variants[(spec.variant+colIdx)%len(variants)])
 		}
 	}
 
@@ -162,12 +160,12 @@ func deltaJoin(rows ...string) []byte {
 }
 
 // deltaGeneric applies the document with the generic path.
-func deltaGeneric(t *testing.T, ds *DataStoreSet, store *DataStore, offset int, doc []byte) (maxLastUpdate float64, err error) {
+func deltaGeneric(t *testing.T, storeSet *DataStoreSet, store *DataStore, offset int, doc []byte) (maxLastUpdate float64, err error) {
 	t.Helper()
 	res, _, err := parseJSONResult(doc)
 	require.NoError(t, err)
 	meta := &ResultMetaData{Request: &Request{Table: store.table.name}}
-	updateSet, err := ds.insertDeltaDataResult(offset, res, meta, store)
+	updateSet, err := storeSet.insertDeltaDataResult(offset, res, meta, store)
 	if err != nil {
 		return 0, err
 	}
@@ -213,10 +211,10 @@ func TestDeltaParserMatchesGenericPath(t *testing.T) {
 	peer, cleanup, _ := StartTestPeer(t, 1, 3, 4)
 	PauseTestPeers(peer)
 	defer func() { require.NoError(t, cleanup()) }()
-	ds := peer.data.Load()
+	storeSet := peer.data.Load()
 
 	for _, name := range []TableName{TableHosts, TableServices} {
-		store := ds.get(name)
+		store := storeSet.get(name)
 		offset := len(store.table.primaryKey)
 		require.GreaterOrEqual(t, len(store.data), 3, name.String())
 		doc := newDeltaDoc(store, offset)
@@ -248,7 +246,7 @@ func TestDeltaParserMatchesGenericPath(t *testing.T) {
 		for scenario, jsonDoc := range scenarios {
 			t.Run(name.String()+"/"+scenario, func(t *testing.T) {
 				snaps := deltaSnapshotAll(store)
-				maxA, errA := deltaGeneric(t, ds, store, offset, jsonDoc)
+				maxA, errA := deltaGeneric(t, storeSet, store, offset, jsonDoc)
 				contentA := deltaContent(store, snaps)
 				deltaRestoreAll(store, snaps)
 
@@ -287,14 +285,14 @@ func TestDeltaParserNumberOnlyUpdate(t *testing.T) {
 	peer, cleanup, _ := StartTestPeer(t, 1, 3, 4)
 	PauseTestPeers(peer)
 	defer func() { require.NoError(t, cleanup()) }()
-	ds := peer.data.Load()
+	storeSet := peer.data.Load()
 
 	flags := atomic.LoadUint32(&peer.flags)
 	atomic.StoreUint32(&peer.flags, flags&^uint32(HasLastUpdateColumn))
 	defer atomic.StoreUint32(&peer.flags, flags)
 
 	for _, name := range []TableName{TableHosts, TableServices} {
-		store := ds.get(name)
+		store := storeSet.get(name)
 		offset := len(store.table.primaryKey)
 		doc := newDeltaDoc(store, offset)
 
@@ -305,7 +303,7 @@ func TestDeltaParserNumberOnlyUpdate(t *testing.T) {
 					doc.build(deltaRowSpec{row: store.data[1], checkDelta: checkDelta, updateDelta: 2, variant: 0}),
 				)
 				snaps := deltaSnapshotAll(store)
-				_, errA := deltaGeneric(t, ds, store, offset, jsonDoc)
+				_, errA := deltaGeneric(t, storeSet, store, offset, jsonDoc)
 				require.NoError(t, errA)
 				contentA := deltaContent(store, snaps)
 				deltaRestoreAll(store, snaps)
@@ -324,8 +322,8 @@ func TestDeltaParserChunks(t *testing.T) {
 	peer, cleanup, _ := StartTestPeer(t, 1, 50, deltaChunkRows+500)
 	PauseTestPeers(peer)
 	defer func() { require.NoError(t, cleanup()) }()
-	ds := peer.data.Load()
-	store := ds.get(TableServices)
+	storeSet := peer.data.Load()
+	store := storeSet.get(TableServices)
 	require.Greater(t, len(store.data), deltaChunkRows)
 
 	lastCheckIdx := store.GetColumn("last_check").Index
@@ -333,7 +331,7 @@ func TestDeltaParserChunks(t *testing.T) {
 		row.dataInt64[lastCheckIdx] = -1
 	}
 
-	_, err := ds.updateDeltaServices(t.Context(), "Filter: host_name !=\n")
+	_, err := storeSet.updateDeltaServices(t.Context(), "Filter: host_name !=\n")
 	require.NoError(t, err)
 
 	for _, row := range store.data {

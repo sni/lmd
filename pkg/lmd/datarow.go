@@ -825,13 +825,13 @@ func (d *DataRow) UpdateValues(dataOffset int, data []any, columns ColumnList, t
 		return fmt.Errorf("table %s update failed, data size mismatch, expected %d columns and got %d", d.dataStore.table.name.String(), len(columns), len(data))
 	}
 
-	var c cell
+	var cellValue cell
 	for idx, col := range columns {
 		if col.StorageType != LocalStore {
 			continue
 		}
-		c.fromAny(col, data[idx+dataOffset])
-		d.setCell(col, &c)
+		cellValue.fromAny(col, data[idx+dataOffset])
+		d.setCell(col, &cellValue)
 	}
 	if timestamp == 0 {
 		timestamp = currentUnixTime()

@@ -40,8 +40,8 @@ var oddLongString = func() string {
 }()
 
 // oddValue returns an odd (unexpected shape) value for the column type.
-func oddValue(dt DataType) string {
-	switch dt {
+func oddValue(colType DataType) string {
+	switch colType {
 	case StringCol:
 		return `"escaped \" \\ \n \u00e4 \ud83d\ude00"`
 	case StringListCol:
@@ -60,9 +60,9 @@ func oddValue(dt DataType) string {
 		return `[["one"], ["a", "b", "c"], ["x", 2], "str", [["deep"]], null, 3]`
 	case InterfaceListCol:
 		return `["str", 1.5, null, ["nested", {}]]`
+	default:
+		panic(fmt.Sprintf("unsupported type %s", colType))
 	}
-
-	panic(fmt.Sprintf("unsupported type %s", dt))
 }
 
 // newTestRows builds one row with an odd shape per column type and a whitespace-only row.
@@ -76,7 +76,7 @@ func newTestRows(columns ColumnList) map[string][]byte {
 	}
 
 	rows := map[string][]byte{}
-	for i := range columns {
+	for idx := range columns {
 		row := make([]byte, 0, 128*len(columns))
 		row = append(row, '[')
 		for j, col := range columns {
@@ -91,7 +91,7 @@ func newTestRows(columns ColumnList) map[string][]byte {
 		}
 		row = append(row, ']')
 
-		rows[fmt.Sprintf("%s_col%d", columns[i].DataType, i+1)] = row
+		rows[fmt.Sprintf("%s_col%d", columns[idx].DataType, idx+1)] = row
 	}
 
 	// long string in the string large column, gets zstd compressed
@@ -150,7 +150,7 @@ func assertRowEqual(t *testing.T, oldRow, newRow *DataRow, columns ColumnList) {
 	assert.Equal(t, oldRow.dataInt, newRow.dataInt)
 	assert.Equal(t, oldRow.dataInt64, newRow.dataInt64)
 	assert.Equal(t, oldRow.dataFloat, newRow.dataFloat)
-	assert.Equal(t, oldRow.lastUpdate, newRow.lastUpdate)
+	assert.InDelta(t, oldRow.lastUpdate, newRow.lastUpdate, 1e-9)
 	for _, col := range columns {
 		switch col.DataType {
 		case StringListCol:
@@ -167,6 +167,8 @@ func assertRowEqual(t *testing.T, oldRow, newRow *DataRow, columns ColumnList) {
 			assert.Equal(t, oldRow.dataInterfaceList[col.Index] == nil, newRow.dataInterfaceList[col.Index] == nil, col.Name, "nil-ness")
 		case StringLargeCol:
 			assert.Equal(t, oldRow.dataStringLarge[col.Index].String(), newRow.dataStringLarge[col.Index].String(), col.Name)
+		default:
+			// no per-column comparison for scalar types
 		}
 	}
 }
@@ -205,15 +207,15 @@ func TestInitialRowParserMatchesGenericPath(t *testing.T) {
 
 	testStore := newTestRowStore()
 	_, testColumns := testStore.GetInitialColumns()
-	require.Equal(t, 9, len(testColumns), "column count")
+	require.Len(t, testColumns, 9, "column count")
 
 	realStores := []struct {
-		name  string
 		store *DataStore
+		name  string
 	}{
-		{"services", peer.data.Load().get(TableServices)},
-		{"hosts", peer.data.Load().get(TableHosts)},
-		{"servicegroups", peer.data.Load().get(TableServicegroups)},
+		{store: peer.data.Load().get(TableServices), name: "services"},
+		{store: peer.data.Load().get(TableHosts), name: "hosts"},
+		{store: peer.data.Load().get(TableServicegroups), name: "servicegroups"},
 	}
 
 	run := func(t *testing.T, store *DataStore, columns ColumnList) {
@@ -225,7 +227,7 @@ func TestInitialRowParserMatchesGenericPath(t *testing.T) {
 		}
 		// rows with wrong value count: the old path errors in NewDataRow, the new path succeeds
 		// and numValues returns the number of values found
-		for _, tc := range []struct {
+		for _, caseDef := range []struct {
 			name    string
 			data    []byte
 			wantNum int
@@ -233,16 +235,16 @@ func TestInitialRowParserMatchesGenericPath(t *testing.T) {
 			{"too_many", append(append([]byte{'['}, bytes.Repeat([]byte(`"x",`), len(columns))...), '9', ']'), len(columns) + 1},
 			{"too_few", []byte(`["a"]`), 1},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
-				rowAny, _, errAny := rjson.ReadArray(tc.data)
+			t.Run(caseDef.name, func(t *testing.T) {
+				rowAny, _, errAny := rjson.ReadArray(caseDef.data)
 				require.NoError(t, errAny)
 				_, err := NewDataRow(store, rowAny, columns, now, false)
-				assert.Error(t, err, "old path must reject rows with %d values", tc.wantNum)
+				require.Error(t, err, "old path must reject rows with %d values", caseDef.wantNum)
 
 				parser := newInitialRowParser(store, columns, now)
-				_, _, errNew := parser.ParseRow(tc.data)
-				require.NoError(t, errNew, "new path: %q", tc.data)
-				assert.Equal(t, tc.wantNum, parser.numValues())
+				_, _, errNew := parser.ParseRow(caseDef.data)
+				require.NoError(t, errNew, "new path: %q", caseDef.data)
+				assert.Equal(t, caseDef.wantNum, parser.numValues())
 			})
 		}
 	}
@@ -250,7 +252,7 @@ func TestInitialRowParserMatchesGenericPath(t *testing.T) {
 	run(t, testStore, testColumns)
 	for _, st := range realStores {
 		_, columns := st.store.GetInitialColumns()
-		require.Greater(t, len(columns), 0, st.name)
+		require.NotEmpty(t, columns, st.name)
 		t.Run(st.name, func(t *testing.T) {
 			run(t, st.store, columns)
 		})
@@ -291,7 +293,7 @@ func TestInitialRowParserStreaming(t *testing.T) {
 				newRows, newTotal, err := streamRows(t, store, columns, newReader(), newInitialRowParser(store, columns, 42))
 				require.NoError(t, err)
 				require.Equal(t, oldTotal, newTotal, "total bytes")
-				require.Equal(t, len(oldRows), len(newRows), "row count")
+				require.Len(t, newRows, len(oldRows), "row count")
 				for i := range oldRows {
 					assertRowEqual(t, oldRows[i], newRows[i], columns)
 				}

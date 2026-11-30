@@ -9,7 +9,7 @@ import (
 // RowParser parses a single json row from the front of data.
 type RowParser interface {
 	// ParseRow returns the parsed row and the number of bytes used. The row must not reference data.
-	ParseRow(data []byte) (row any, n int, err error)
+	ParseRow(data []byte) (row any, numBytes int, err error)
 }
 
 // anyRowParser parses rows into generic []any slices.
@@ -17,14 +17,14 @@ type anyRowParser struct {
 	reader rjson.ValueReader
 }
 
-func (p *anyRowParser) ParseRow(data []byte) (row any, n int, err error) {
+func (p *anyRowParser) ParseRow(data []byte) (row any, numBytes int, err error) {
 	var values []any
-	values, n, err = p.reader.ReadArray(data)
+	values, numBytes, err = p.reader.ReadArray(data)
 	if err != nil {
-		return nil, n, err
+		return nil, numBytes, err
 	}
 
-	return values, n, nil
+	return values, numBytes, nil
 }
 
 // cell holds a single converted column value, only the field matching the column type is used.
@@ -41,56 +41,56 @@ type cell struct {
 }
 
 // fromAny converts a generic value into the column type.
-func (c *cell) fromAny(col *Column, val any) {
+func (cellValue *cell) fromAny(col *Column, val any) {
 	switch col.DataType {
 	case StringCol:
-		c.s = interface2stringValue(val)
+		cellValue.s = interface2stringValue(val)
 	case StringListCol:
-		c.strs = interface2stringList(val, col.SortedList)
+		cellValue.strs = interface2stringList(val, col.SortedList)
 	case StringLargeCol:
-		c.large = interface2stringLargeValue(val)
+		cellValue.large = interface2stringLargeValue(val)
 	case IntCol:
-		c.i8 = interface2int8(val)
+		cellValue.i8 = interface2int8(val)
 	case Int64Col:
-		c.i = interface2int64(val)
+		cellValue.i = interface2int64(val)
 	case Int64ListCol:
-		c.ints = interface2int64list(val)
+		cellValue.ints = interface2int64list(val)
 	case FloatCol:
-		c.f = interface2float64(val)
+		cellValue.f = interface2float64(val)
 	case ServiceMemberListCol:
-		c.members = interface2serviceMemberList(val)
+		cellValue.members = interface2serviceMemberList(val)
 	case InterfaceListCol:
-		c.anyList = interface2interfaceList(val)
+		cellValue.anyList = interface2interfaceList(val)
 	default:
 		log.Panicf("unsupported column %s (type %d) in table %s", col.Name, col.DataType, col.Table.name.String())
 	}
 }
 
 // setCell stores the cell value in the matching column of this row.
-func (d *DataRow) setCell(col *Column, c *cell) {
+func (d *DataRow) setCell(col *Column, cellValue *cell) {
 	idx := col.Index
 	if idx < 0 {
 		log.Panicf("%s: tried to update bad column, index %d - %s", d.dataStore.table.name.String(), idx, col.Name)
 	}
 	switch col.DataType {
 	case StringCol:
-		d.dataString[idx] = c.s
+		d.dataString[idx] = cellValue.s
 	case StringListCol:
-		d.dataStringList[idx] = c.strs
+		d.dataStringList[idx] = cellValue.strs
 	case StringLargeCol:
-		d.dataStringLarge[idx] = c.large
+		d.dataStringLarge[idx] = cellValue.large
 	case IntCol:
-		d.dataInt[idx] = c.i8
+		d.dataInt[idx] = cellValue.i8
 	case Int64Col:
-		d.dataInt64[idx] = c.i
+		d.dataInt64[idx] = cellValue.i
 	case Int64ListCol:
-		d.dataInt64List[idx] = c.ints
+		d.dataInt64List[idx] = cellValue.ints
 	case FloatCol:
-		d.dataFloat[idx] = c.f
+		d.dataFloat[idx] = cellValue.f
 	case ServiceMemberListCol:
-		d.dataServiceMemberList[idx] = c.members
+		d.dataServiceMemberList[idx] = cellValue.members
 	case InterfaceListCol:
-		d.dataInterfaceList[idx] = c.anyList
+		d.dataInterfaceList[idx] = cellValue.anyList
 	default:
 		log.Panicf("unsupported column %s (type %d) in table %s", col.Name, col.DataType, d.dataStore.table.name.String())
 	}
@@ -138,15 +138,15 @@ func newValueDecoder(numSlots int) *valueDecoder {
 
 // internString returns the shared string for the bytes. Looking up already known strings does not allocate
 // and avoids the more expensive global unique lookup.
-func (dec *valueDecoder) internString(slot int, b []byte) string {
+func (dec *valueDecoder) internString(slot int, strBytes []byte) string {
 	if slot < 0 || slot >= len(dec.interned) {
-		return unique.Make(string(b)).Value()
+		return unique.Make(string(strBytes)).Value()
 	}
 	table := dec.interned[slot]
-	if str, ok := table[string(b)]; ok {
+	if str, ok := table[string(strBytes)]; ok {
 		return str
 	}
-	str := unique.Make(string(b)).Value()
+	str := unique.Make(string(strBytes)).Value()
 	if dec.numInterned < maxInternedStrings {
 		if table == nil {
 			table = make(map[string]string)
@@ -160,7 +160,7 @@ func (dec *valueDecoder) internString(slot int, b []byte) string {
 }
 
 // decode reads the value at the front of data into the cell and returns the number of bytes used.
-func (dec *valueDecoder) decode(data []byte, col *Column, slot int, c *cell) (int, error) {
+func (dec *valueDecoder) decode(data []byte, col *Column, slot int, cellValue *cell) (int, error) {
 	tkn, pos, err := rjson.NextTokenType(data)
 	if err != nil {
 		return pos, err
@@ -168,158 +168,158 @@ func (dec *valueDecoder) decode(data []byte, col *Column, slot int, c *cell) (in
 	pos--
 	val := data[pos:]
 
-	n, ok, err := dec.decodeTyped(val, tkn, col, slot, c)
+	used, ok, err := dec.decodeTyped(val, tkn, col, slot, cellValue)
 	if err != nil {
-		return pos + n, err
+		return pos + used, err
 	}
 	if ok {
-		return pos + n, nil
+		return pos + used, nil
 	}
 
-	generic, n, err := dec.reader.ReadValue(val)
+	generic, used, err := dec.reader.ReadValue(val)
 	if err != nil {
-		return pos + n, err
+		return pos + used, err
 	}
-	c.fromAny(col, generic)
+	cellValue.fromAny(col, generic)
 
-	return pos + n, nil
+	return pos + used, nil
 }
 
 // decodeTyped handles the expected json types of a column, it returns false if the value must be converted by the generic fallback.
-func (dec *valueDecoder) decodeTyped(val []byte, tkn rjson.TokenType, col *Column, slot int, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeTyped(val []byte, tkn rjson.TokenType, col *Column, slot int, cellValue *cell) (used int, ok bool, err error) {
 	switch col.DataType {
 	case StringCol:
-		return dec.decodeString(val, tkn, slot, c)
+		return dec.decodeString(val, tkn, slot, cellValue)
 	case StringLargeCol:
-		return dec.decodeLargeString(val, tkn, c)
+		return dec.decodeLargeString(val, tkn, cellValue)
 	case IntCol, Int64Col, FloatCol:
-		return dec.decodeNumber(val, tkn, col.DataType, c)
+		return dec.decodeNumber(val, tkn, col.DataType, cellValue)
 	case StringListCol:
-		return dec.decodeStringList(val, tkn, col, slot, c)
+		return dec.decodeStringList(val, tkn, col, slot, cellValue)
 	case Int64ListCol:
-		return dec.decodeInt64List(val, tkn, c)
+		return dec.decodeInt64List(val, tkn, cellValue)
 	case ServiceMemberListCol:
-		return dec.decodeMemberList(val, tkn, slot, c)
+		return dec.decodeMemberList(val, tkn, slot, cellValue)
 	default:
 		// everything else uses the generic conversion
 		return 0, false, nil
 	}
 }
 
-func (dec *valueDecoder) decodeString(val []byte, tkn rjson.TokenType, slot int, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeString(val []byte, tkn rjson.TokenType, slot int, cellValue *cell) (used int, ok bool, err error) {
 	if tkn == rjson.NullType {
-		n, err = rjson.ReadNull(val)
-		c.s = ""
+		used, err = rjson.ReadNull(val)
+		cellValue.s = ""
 
-		return n, err == nil, err
+		return used, err == nil, err
 	}
 	if tkn != rjson.StringType {
 		return 0, false, nil
 	}
-	var b []byte
-	b, n, err = dec.readString(val)
+	var strBytes []byte
+	strBytes, used, err = dec.readString(val)
 	if err != nil {
-		return n, false, err
+		return used, false, err
 	}
-	c.s = dec.internString(slot, b)
+	cellValue.s = dec.internString(slot, strBytes)
 
-	return n, true, nil
+	return used, true, nil
 }
 
-func (dec *valueDecoder) decodeLargeString(val []byte, tkn rjson.TokenType, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeLargeString(val []byte, tkn rjson.TokenType, cellValue *cell) (used int, ok bool, err error) {
 	if tkn == rjson.NullType {
-		n, err = rjson.ReadNull(val)
+		used, err = rjson.ReadNull(val)
 		empty := ""
-		c.large.Set(&empty)
+		cellValue.large.Set(&empty)
 
-		return n, err == nil, err
+		return used, err == nil, err
 	}
 	if tkn != rjson.StringType {
 		return 0, false, nil
 	}
-	var b []byte
-	b, n, err = dec.readString(val)
+	var strBytes []byte
+	strBytes, used, err = dec.readString(val)
 	if err != nil {
-		return n, false, err
+		return used, false, err
 	}
-	str := string(b)
-	c.large.Set(&str)
+	str := string(strBytes)
+	cellValue.large.Set(&str)
 
-	return n, true, nil
+	return used, true, nil
 }
 
-func (dec *valueDecoder) decodeNumber(val []byte, tkn rjson.TokenType, dataType DataType, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeNumber(val []byte, tkn rjson.TokenType, dataType DataType, cellValue *cell) (used int, ok bool, err error) {
 	if tkn != rjson.NumberType {
 		return 0, false, nil
 	}
-	var f float64
-	f, n, err = rjson.ReadFloat64(val)
+	var value float64
+	value, used, err = rjson.ReadFloat64(val)
 	if err != nil {
-		return n, false, err
+		return used, false, err
 	}
 	switch dataType {
 	case IntCol:
-		c.i8 = checkInt8Bounds(int64(f))
+		cellValue.i8 = checkInt8Bounds(int64(value))
 	case Int64Col:
-		c.i = int64(f)
+		cellValue.i = int64(value)
 	default:
-		c.f = f
+		cellValue.f = value
 	}
 
-	return n, true, nil
+	return used, true, nil
 }
 
-func (dec *valueDecoder) decodeStringList(val []byte, tkn rjson.TokenType, col *Column, slot int, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeStringList(val []byte, tkn rjson.TokenType, col *Column, slot int, cellValue *cell) (used int, ok bool, err error) {
 	if tkn != rjson.ArrayStartType {
 		return 0, false, nil
 	}
 	dec.strs = dec.strs[:0]
 	dec.mismatch = false
 	dec.slot = slot
-	n, err = rjson.HandleArrayValues(val, dec.strItem, &dec.listBuf)
+	used, err = rjson.HandleArrayValues(val, dec.strItem, &dec.listBuf)
 	if err != nil || dec.mismatch {
-		return n, false, err
+		return used, false, err
 	}
 	if len(dec.strs) == 0 {
-		c.strs = []string{}
+		cellValue.strs = []string{}
 	} else {
-		c.strs = dedupStringList(dec.strs, col.SortedList)
+		cellValue.strs = dedupStringList(dec.strs, col.SortedList)
 	}
 
-	return n, true, nil
+	return used, true, nil
 }
 
-func (dec *valueDecoder) decodeInt64List(val []byte, tkn rjson.TokenType, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeInt64List(val []byte, tkn rjson.TokenType, cellValue *cell) (used int, ok bool, err error) {
 	if tkn != rjson.ArrayStartType {
 		return 0, false, nil
 	}
 	dec.ints = dec.ints[:0]
 	dec.mismatch = false
-	n, err = rjson.HandleArrayValues(val, dec.intItem, &dec.listBuf)
+	used, err = rjson.HandleArrayValues(val, dec.intItem, &dec.listBuf)
 	if err != nil || dec.mismatch {
-		return n, false, err
+		return used, false, err
 	}
-	c.ints = make([]int64, len(dec.ints))
-	copy(c.ints, dec.ints)
+	cellValue.ints = make([]int64, len(dec.ints))
+	copy(cellValue.ints, dec.ints)
 
-	return n, true, nil
+	return used, true, nil
 }
 
-func (dec *valueDecoder) decodeMemberList(val []byte, tkn rjson.TokenType, slot int, c *cell) (n int, ok bool, err error) {
+func (dec *valueDecoder) decodeMemberList(val []byte, tkn rjson.TokenType, slot int, cellValue *cell) (used int, ok bool, err error) {
 	if tkn != rjson.ArrayStartType {
 		return 0, false, nil
 	}
 	dec.members = dec.members[:0]
 	dec.mismatch = false
 	dec.slot = slot
-	n, err = rjson.HandleArrayValues(val, dec.memItem, &dec.listBuf)
+	used, err = rjson.HandleArrayValues(val, dec.memItem, &dec.listBuf)
 	if err != nil || dec.mismatch {
-		return n, false, err
+		return used, false, err
 	}
-	c.members = make([]ServiceMember, len(dec.members))
-	copy(c.members, dec.members)
+	cellValue.members = make([]ServiceMember, len(dec.members))
+	copy(cellValue.members, dec.members)
 
-	return n, true, nil
+	return used, true, nil
 }
 
 func (dec *valueDecoder) handleStringItem(data []byte) (int, error) {
@@ -333,13 +333,13 @@ func (dec *valueDecoder) handleStringItem(data []byte) (int, error) {
 
 		return skipValueAt(data, pos)
 	}
-	b, n, err := dec.readString(data[pos:])
+	strBytes, used, err := dec.readString(data[pos:])
 	if err != nil {
-		return pos + n, err
+		return pos + used, err
 	}
-	dec.strs = append(dec.strs, dec.internString(dec.slot, b))
+	dec.strs = append(dec.strs, dec.internString(dec.slot, strBytes))
 
-	return pos + n, nil
+	return pos + used, nil
 }
 
 func (dec *valueDecoder) handleIntItem(data []byte) (int, error) {
@@ -353,13 +353,13 @@ func (dec *valueDecoder) handleIntItem(data []byte) (int, error) {
 
 		return skipValueAt(data, pos)
 	}
-	f, n, err := rjson.ReadFloat64(data[pos:])
+	f, used, err := rjson.ReadFloat64(data[pos:])
 	if err != nil {
-		return pos + n, err
+		return pos + used, err
 	}
 	dec.ints = append(dec.ints, int64(f))
 
-	return pos + n, nil
+	return pos + used, nil
 }
 
 // handleMemberItem reads one [host, service] pair of a service member list.
@@ -375,18 +375,18 @@ func (dec *valueDecoder) handleMemberItem(data []byte) (int, error) {
 		return skipValueAt(data, pos)
 	}
 	dec.numPair = 0
-	n, err := rjson.HandleArrayValues(data[pos:], dec.pairItem, &dec.pairBuf)
+	used, err := rjson.HandleArrayValues(data[pos:], dec.pairItem, &dec.pairBuf)
 	if err != nil {
-		return pos + n, err
+		return pos + used, err
 	}
 	if dec.numPair != 2 {
 		dec.mismatch = true
 
-		return pos + n, nil
+		return pos + used, nil
 	}
 	dec.members = append(dec.members, ServiceMember{dec.pair[0], dec.pair[1]})
 
-	return pos + n, nil
+	return pos + used, nil
 }
 
 // handlePairItem reads one string of a [host, service] pair.
@@ -402,21 +402,21 @@ func (dec *valueDecoder) handlePairItem(data []byte) (int, error) {
 
 		return skipValueAt(data, pos)
 	}
-	b, n, err := dec.readString(data[pos:])
+	strBytes, used, err := dec.readString(data[pos:])
 	if err != nil {
-		return pos + n, err
+		return pos + used, err
 	}
-	dec.pair[dec.numPair] = dec.internString(dec.slot, b)
+	dec.pair[dec.numPair] = dec.internString(dec.slot, strBytes)
 	dec.numPair++
 
-	return pos + n, nil
+	return pos + used, nil
 }
 
 // readString returns the content of the json string at the front of val and the number of bytes used.
 // The returned bytes are only valid until the next read.
 // Strings without escape sequences are returned as is. For the others the string is cut out first because
 // rjson sizes its buffer by all remaining data, which is the whole response for small results.
-func (dec *valueDecoder) readString(val []byte) (str []byte, n int, err error) {
+func (dec *valueDecoder) readString(val []byte) (str []byte, used int, err error) {
 	if len(val) == 0 || val[0] != '"' {
 		return rjson.ReadStringBytes(val, dec.strBuf[:0])
 	}
@@ -431,10 +431,10 @@ func (dec *valueDecoder) readString(val []byte) (str []byte, n int, err error) {
 					end++
 				}
 			}
-			str, n, err = rjson.ReadStringBytes(val[:min(end+1, len(val))], dec.strBuf[:0])
+			str, used, err = rjson.ReadStringBytes(val[:min(end+1, len(val))], dec.strBuf[:0])
 			dec.strBuf = str[:0]
 
-			return str, n, err
+			return str, used, err
 		case chr <= maxControlChar:
 			return rjson.ReadStringBytes(val, dec.strBuf[:0])
 		}
@@ -455,9 +455,9 @@ func (dec *valueDecoder) skip(data []byte) (int, error) {
 
 // skipValueAt skips the value starting at pos in data and returns the position after it.
 func skipValueAt(data []byte, pos int) (int, error) {
-	n, err := rjson.SkipValue(data[pos:], nil)
+	used, err := rjson.SkipValue(data[pos:], nil)
 
-	return pos + n, err
+	return pos + used, err
 }
 
 // initialRowParser parses rows of the initial sync directly into new data rows.
@@ -474,32 +474,32 @@ type initialRowParser struct {
 }
 
 func newInitialRowParser(store *DataStore, columns ColumnList, now float64) *initialRowParser {
-	p := &initialRowParser{
+	parser := &initialRowParser{
 		dec:     newValueDecoder(len(columns)),
 		store:   store,
 		columns: columns,
 		now:     now,
 	}
-	p.handler = p.handleValue
+	parser.handler = parser.handleValue
 
-	return p
+	return parser
 }
 
-func (p *initialRowParser) ParseRow(data []byte) (row any, n int, err error) {
+func (p *initialRowParser) ParseRow(data []byte) (row any, used int, err error) {
 	if p.row == nil {
 		p.row = newDataRowStorage(p.store, p.now)
 	}
 	p.idx = 0
-	n, err = rjson.HandleArrayValues(data, p.handler, &p.rowBuf)
+	used, err = rjson.HandleArrayValues(data, p.handler, &p.rowBuf)
 	if err != nil {
-		return nil, n, err
+		return nil, used, err
 	}
 
 	dataRow := p.row
 	p.row = nil
 	dataRow.setLowerCaseCache()
 
-	return dataRow, n, nil
+	return dataRow, used, nil
 }
 
 // numValues returns the number of values found in the last parsed row.
@@ -515,13 +515,13 @@ func (p *initialRowParser) handleValue(data []byte) (int, error) {
 	}
 
 	col := p.columns[idx]
-	n, err := p.dec.decode(data, col, idx, &p.cell)
+	used, err := p.dec.decode(data, col, idx, &p.cell)
 	if err != nil {
-		return n, err
+		return used, err
 	}
 	if col.StorageType == LocalStore {
 		p.row.setCell(col, &p.cell)
 	}
 
-	return n, nil
+	return used, nil
 }

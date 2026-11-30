@@ -34,20 +34,20 @@ func newDeltaPlan(store *DataStore, offset int) *deltaPlan {
 		slot:   make([]int, len(store.dynamicColumnCache)),
 		offset: offset,
 	}
-	for i, col := range plan.cols {
+	for colIdx, col := range plan.cols {
 		switch col.DataType {
 		case IntCol:
-			plan.slot[i], plan.n8 = plan.n8, plan.n8+1
+			plan.slot[colIdx], plan.n8 = plan.n8, plan.n8+1
 		case Int64Col:
-			plan.slot[i], plan.n64 = plan.n64, plan.n64+1
+			plan.slot[colIdx], plan.n64 = plan.n64, plan.n64+1
 		case FloatCol:
-			plan.slot[i], plan.nFloat = plan.nFloat, plan.nFloat+1
+			plan.slot[colIdx], plan.nFloat = plan.nFloat, plan.nFloat+1
 		case StringCol:
-			plan.slot[i], plan.nStr = plan.nStr, plan.nStr+1
+			plan.slot[colIdx], plan.nStr = plan.nStr, plan.nStr+1
 		case StringListCol:
-			plan.slot[i], plan.nStrs = plan.nStrs, plan.nStrs+1
+			plan.slot[colIdx], plan.nStrs = plan.nStrs, plan.nStrs+1
 		case StringLargeCol:
-			plan.slot[i], plan.nLarge = plan.nLarge, plan.nLarge+1
+			plan.slot[colIdx], plan.nLarge = plan.nLarge, plan.nLarge+1
 		default:
 			return nil
 		}
@@ -101,8 +101,8 @@ type deltaBatch struct {
 // beginRow drops uncommitted values and makes room for the next row.
 func (b *deltaBatch) beginRow() {
 	plan := b.plan
-	n := len(b.rows)
-	b.base = [6]int{n * plan.n8, n * plan.n64, n * plan.nFloat, n * plan.nStr, n * plan.nStrs, n * plan.nLarge}
+	numRows := len(b.rows)
+	b.base = [6]int{numRows * plan.n8, numRows * plan.n64, numRows * plan.nFloat, numRows * plan.nStr, numRows * plan.nStrs, numRows * plan.nLarge}
 	b.i8 = resetStaged(b.i8, b.base[0], plan.n8)
 	b.i64 = resetStaged(b.i64, b.base[1], plan.n64)
 	b.flt = resetStaged(b.flt, b.base[2], plan.nFloat)
@@ -112,29 +112,29 @@ func (b *deltaBatch) beginRow() {
 }
 
 // resetStaged returns the list with a new zeroed row of size n at position start.
-func resetStaged[T any](list []T, start, n int) []T {
-	list = slices.Grow(list[:start], n)[:start+n]
+func resetStaged[T any](list []T, start, size int) []T {
+	list = slices.Grow(list[:start], size)[:start+size]
 	clear(list[start:])
 
 	return list
 }
 
 // stage stores the value of the dynamic column in the current row.
-func (b *deltaBatch) stage(colIdx int, col *Column, c *cell) {
+func (b *deltaBatch) stage(colIdx int, col *Column, cellValue *cell) {
 	slot := b.plan.slot[colIdx]
 	switch col.DataType {
 	case IntCol:
-		b.i8[b.base[0]+slot] = c.i8
+		b.i8[b.base[0]+slot] = cellValue.i8
 	case Int64Col:
-		b.i64[b.base[1]+slot] = c.i
+		b.i64[b.base[1]+slot] = cellValue.i
 	case FloatCol:
-		b.flt[b.base[2]+slot] = c.f
+		b.flt[b.base[2]+slot] = cellValue.f
 	case StringCol:
-		b.str[b.base[3]+slot] = c.s
+		b.str[b.base[3]+slot] = cellValue.s
 	case StringListCol:
-		b.strs[b.base[4]+slot] = c.strs
+		b.strs[b.base[4]+slot] = cellValue.strs
 	case StringLargeCol:
-		b.large[b.base[5]+slot] = c.large
+		b.large[b.base[5]+slot] = cellValue.large
 	default:
 		log.Panicf("unsupported column %s (type %d) in delta update", col.Name, col.DataType)
 	}
@@ -148,30 +148,30 @@ func (b *deltaBatch) commit(row *DataRow, full bool) {
 // apply writes all staged rows to the data rows, the table must be write locked.
 func (b *deltaBatch) apply(now float64) {
 	plan := b.plan
-	for r := range b.rows {
-		staged := &b.rows[r]
+	for rowIdx := range b.rows {
+		staged := &b.rows[rowIdx]
 		row := staged.row
-		for j, col := range plan.cols {
+		for colIdx, col := range plan.cols {
 			idx := col.Index
-			slot := plan.slot[j]
+			slot := plan.slot[colIdx]
 			switch col.DataType {
 			case IntCol:
-				row.dataInt[idx] = b.i8[r*plan.n8+slot]
+				row.dataInt[idx] = b.i8[rowIdx*plan.n8+slot]
 			case Int64Col:
-				row.dataInt64[idx] = b.i64[r*plan.n64+slot]
+				row.dataInt64[idx] = b.i64[rowIdx*plan.n64+slot]
 			case FloatCol:
-				row.dataFloat[idx] = b.flt[r*plan.nFloat+slot]
+				row.dataFloat[idx] = b.flt[rowIdx*plan.nFloat+slot]
 			case StringCol:
 				if staged.full {
-					row.dataString[idx] = b.str[r*plan.nStr+slot]
+					row.dataString[idx] = b.str[rowIdx*plan.nStr+slot]
 				}
 			case StringListCol:
 				if staged.full {
-					row.dataStringList[idx] = b.strs[r*plan.nStrs+slot]
+					row.dataStringList[idx] = b.strs[rowIdx*plan.nStrs+slot]
 				}
 			case StringLargeCol:
 				if staged.full {
-					row.dataStringLarge[idx] = b.large[r*plan.nLarge+slot]
+					row.dataStringLarge[idx] = b.large[rowIdx*plan.nLarge+slot]
 				}
 			default:
 				// not staged
@@ -238,21 +238,21 @@ type deltaRowParser struct {
 }
 
 func newDeltaRowParser(store *DataStore, plan *deltaPlan) *deltaRowParser {
-	p := &deltaRowParser{
+	parser := &deltaRowParser{
 		dec:      newValueDecoder(0),
 		store:    store,
 		plan:     plan,
 		deferred: make([]deferredValue, len(plan.cols)),
 	}
 	if batch, ok := store.deltaBatches.Get().(*deltaBatch); ok {
-		p.batch = batch
+		parser.batch = batch
 	} else {
-		p.batch = &deltaBatch{}
+		parser.batch = &deltaBatch{}
 	}
-	p.batch.plan = plan
-	p.handler = p.handleValue
+	parser.batch.plan = plan
+	parser.handler = parser.handleValue
 
-	return p
+	return parser
 }
 
 // release gives the staging lists back to the store, the parser cannot be used afterwards.
@@ -262,14 +262,14 @@ func (p *deltaRowParser) release() {
 	p.batch = nil
 }
 
-func (p *deltaRowParser) ParseRow(data []byte) (row any, n int, err error) {
+func (p *deltaRowParser) ParseRow(data []byte) (row any, numBytes int, err error) {
 	p.batch.beginRow()
 	p.rowData = data
 	p.idx = 0
 	p.row = nil
-	n, err = rjson.HandleArrayValues(data, p.handler, &p.rowBuf)
+	numBytes, err = rjson.HandleArrayValues(data, p.handler, &p.rowBuf)
 	if err != nil {
-		return nil, n, err
+		return nil, numBytes, err
 	}
 
 	plan := p.plan
@@ -304,20 +304,20 @@ func (p *deltaRowParser) ParseRow(data []byte) (row any, n int, err error) {
 		}
 	}
 
-	return res, n, nil
+	return res, numBytes, nil
 }
 
 // readDeferred reads the values which are only required for full updates, it returns the position of the failed value.
 func (p *deltaRowParser) readDeferred() (int, error) {
-	for j, col := range p.plan.cols {
+	for colIdx, col := range p.plan.cols {
 		switch col.DataType {
 		case StringCol, StringListCol, StringLargeCol:
-			off := p.deferred[j].off
+			off := p.deferred[colIdx].off
 			n, err := p.dec.decode(p.rowData[off:], col, -1, &p.cell)
 			if err != nil {
 				return off + n, err
 			}
-			p.batch.stage(j, col, &p.cell)
+			p.batch.stage(colIdx, col, &p.cell)
 		default:
 			// numeric values are staged already
 		}
@@ -347,13 +347,13 @@ func (p *deltaRowParser) handleValue(data []byte) (int, error) {
 
 		return p.dec.skip(data)
 	default:
-		n, err := p.dec.decode(data, col, -1, &p.cell)
+		used, err := p.dec.decode(data, col, -1, &p.cell)
 		if err != nil {
-			return n, err
+			return used, err
 		}
 		p.batch.stage(colIdx, col, &p.cell)
 
-		return n, nil
+		return used, nil
 	}
 }
 
@@ -364,19 +364,19 @@ func (p *deltaRowParser) readKey(data []byte, idx int) (int, error) {
 		return pos, err
 	}
 	pos--
-	var n int
+	var used int
 	if tkn == rjson.StringType {
 		var key []byte
-		key, n, err = p.dec.readString(data[pos:])
+		key, used, err = p.dec.readString(data[pos:])
 		if err != nil {
-			return pos + n, err
+			return pos + used, err
 		}
 		p.keys[idx] = append(p.keys[idx][:0], key...)
 	} else {
 		var generic any
-		generic, n, err = p.dec.reader.ReadValue(data[pos:])
+		generic, used, err = p.dec.reader.ReadValue(data[pos:])
 		if err != nil {
-			return pos + n, err
+			return pos + used, err
 		}
 		p.keys[idx] = append(p.keys[idx][:0], interface2stringNoDedup(generic)...)
 	}
@@ -385,7 +385,7 @@ func (p *deltaRowParser) readKey(data []byte, idx int) (int, error) {
 		p.row = p.findRow()
 	}
 
-	return pos + n, nil
+	return pos + used, nil
 }
 
 func (p *deltaRowParser) findRow() *DataRow {
