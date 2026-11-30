@@ -1114,8 +1114,9 @@ func hasRegexpCharacters(val string) bool {
 
 func createLocalStatsCopy(stats []*Filter) []*Filter {
 	localStats := make([]*Filter, len(stats))
+	backing := make([]Filter, len(stats))
 	for i, s := range stats {
-		localStats[i] = &Filter{}
+		localStats[i] = &backing[i]
 		localStats[i].statsType = s.statsType
 		if s.statsType == Min {
 			localStats[i].stats = -1
