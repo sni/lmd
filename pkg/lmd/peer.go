@@ -1212,7 +1212,8 @@ func (p *Peer) parseResponseFixedSize(req *Request, conn io.ReadCloser, clb RowR
 		return nil, nil
 	}
 
-	body := bytes.NewBuffer(make([]byte, 0, expSize))
+	// bytes.MinRead spare capacity, otherwise the final ReadFrom call reallocates the whole body
+	body := bytes.NewBuffer(make([]byte, 0, expSize+bytes.MinRead))
 	_, err = io.CopyN(body, conn, int64(expSize))
 	if err != nil && errors.Is(err, io.EOF) {
 		err = nil
