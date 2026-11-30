@@ -3,7 +3,9 @@ package lmd
 import (
 	"context"
 	"fmt"
+	"maps"
 	"runtime/trace"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,8 +15,9 @@ const missedTimestampMaxFilter = 150
 
 // DataStoreSet is a collection of data stores.
 type DataStoreSet struct {
-	peer *Peer
-	sync SyncStrategy
+	peer         *Peer
+	sync         SyncStrategy
+	idListOwners map[TableName]*idListOwners
 
 	tableCommands      atomic.Pointer[DataStore]
 	tableComments      atomic.Pointer[DataStore]
@@ -27,6 +30,14 @@ type DataStoreSet struct {
 	tableServices      atomic.Pointer[DataStore]
 	tableStatus        atomic.Pointer[DataStore]
 	tableTimeperiods   atomic.Pointer[DataStore]
+
+	idListLock sync.Mutex
+}
+
+// idListOwners are the rows which got a non-empty comments/downtimes list in the last build.
+type idListOwners struct {
+	hosts    []*DataRow
+	services []*DataRow
 }
 
 func NewDataStoreSet(peer *Peer) *DataStoreSet {
@@ -1161,20 +1172,31 @@ func (ds *DataStoreSet) buildDowntimeCommentsList(name TableName) (err error) {
 	store.lock.RUnlock()
 	promObjectCount.WithLabelValues(ds.peer.Name, name.String()).Set(float64(len(store.data)))
 
-	// empty current lists
-	hostStore.lock.Lock()
-	for _, d := range hostStore.data {
-		d.dataInt64List[hostIdx] = emptyInt64List
+	// only rows from the previous build can hold a non-empty list, so there is no need to touch all rows
+	ds.idListLock.Lock()
+	defer ds.idListLock.Unlock()
+	prev := ds.idListOwners[name]
+	if ds.idListOwners == nil {
+		ds.idListOwners = make(map[TableName]*idListOwners)
 	}
-	// store updated lists
+	ds.idListOwners[name] = &idListOwners{hosts: slices.Collect(maps.Keys(hostResult)), services: slices.Collect(maps.Keys(serviceResult))}
+
+	hostStore.lock.Lock()
+	if prev != nil {
+		for _, d := range prev.hosts {
+			d.dataInt64List[hostIdx] = emptyInt64List
+		}
+	}
 	for d, ids := range hostResult {
 		d.dataInt64List[hostIdx] = ids
 	}
 	hostStore.lock.Unlock()
 
 	serviceStore.lock.Lock()
-	for _, d := range serviceStore.data {
-		d.dataInt64List[serviceIdx] = emptyInt64List
+	if prev != nil {
+		for _, d := range prev.services {
+			d.dataInt64List[serviceIdx] = emptyInt64List
+		}
 	}
 	for d, ids := range serviceResult {
 		d.dataInt64List[serviceIdx] = ids

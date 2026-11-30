@@ -81,3 +81,37 @@ func TestDSDowntimesComments(t *testing.T) {
 	err = cleanup()
 	require.NoError(t, err)
 }
+
+func TestDSCommentsRebuildResetsRemoved(t *testing.T) {
+	peer, cleanup, _ := StartTestPeer(t, 1, 10, 10)
+	PauseTestPeers(peer)
+
+	data := peer.data.Load()
+	require.NoError(t, data.buildDowntimeCommentsList(TableComments))
+
+	hostStore := data.get(TableHosts)
+	serviceStore := data.get(TableServices)
+	hostIdx := hostStore.table.GetColumn("comments").Index
+	serviceIdx := serviceStore.table.GetColumn("comments").Index
+	countIDs := func() (n int) {
+		for _, row := range hostStore.data {
+			n += len(row.dataInt64List[hostIdx])
+		}
+		for _, row := range serviceStore.data {
+			n += len(row.dataInt64List[serviceIdx])
+		}
+
+		return n
+	}
+	require.Positive(t, countIDs())
+
+	comments := data.get(TableComments)
+	comments.lock.Lock()
+	comments.data = nil
+	comments.lock.Unlock()
+
+	require.NoError(t, data.buildDowntimeCommentsList(TableComments))
+	require.Zero(t, countIDs())
+
+	require.NoError(t, cleanup())
+}
