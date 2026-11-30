@@ -68,7 +68,7 @@ func (s *SyncStrategyIcinga2RestV1) UpdateDelta(ctx context.Context, from, _ flo
 		filterStr = fmt.Sprintf("Filter: last_check >= %d\nFilter: last_state_change >= %d\nOr: 2\n", int64(from), int64(from))
 	}
 
-	if _, _, err = store.updateDeltaHosts(ctx, filterStr); err != nil {
+	if _, err = store.updateDeltaHosts(ctx, filterStr); err != nil {
 		if s.isNewObjectError(err) {
 			return s.fullResync(ctx)
 		}
@@ -76,7 +76,7 @@ func (s *SyncStrategyIcinga2RestV1) UpdateDelta(ctx context.Context, from, _ flo
 		return err
 	}
 
-	if _, _, err = store.updateDeltaServices(ctx, filterStr); err != nil {
+	if _, err = store.updateDeltaServices(ctx, filterStr); err != nil {
 		if s.isNewObjectError(err) {
 			return s.fullResync(ctx)
 		}

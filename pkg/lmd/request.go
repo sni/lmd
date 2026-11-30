@@ -26,6 +26,7 @@ import (
 type Request struct {
 	noCopy              noCopy
 	StatsResult         *ResultSetStats
+	rowParser           RowParser // optional parser to create typed rows for callback queries
 	lmd                 *Daemon
 	BackendsMap         map[string]string
 	BackendErrors       map[string]error

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -153,13 +154,13 @@ func parseWrappedJSONMeta(resBytes []byte, meta *ResultMetaData, req *Request) (
 }
 
 // parseResponseFixedSize parses response from connection with fixed expected size.
-func parseResponseFixedSize(conn io.Reader, clb RowResultCB, maxReadSize int) (data []byte, totalBytesRead int, err error) {
-	return parseResponseMaxSizeCB(conn, clb, maxReadSize)
+func parseResponseFixedSize(conn io.Reader, clb RowResultCB, parser RowParser, maxReadSize int) (data []byte, totalBytesRead int, err error) {
+	return parseResponseMaxSizeCB(conn, clb, parser, maxReadSize)
 }
 
 // parseResponseUndefinedSize parses response from connection with unknown size.
-func parseResponseUndefinedSize(conn io.Reader, clb RowResultCB) (data []byte, totalBytesRead int, err error) {
-	return parseResponseMaxSizeCB(conn, clb, -1)
+func parseResponseUndefinedSize(conn io.Reader, clb RowResultCB, parser RowParser) (data []byte, totalBytesRead int, err error) {
+	return parseResponseMaxSizeCB(conn, clb, parser, -1)
 }
 
 // parseResponseMaxSize parses response from connection with unknown size up to max size (can be -1 for unlimited).
@@ -179,10 +180,29 @@ func parseResponseMaxSize(conn io.Reader, maxReadSize int) (data []byte, totalBy
 	return body.Bytes(), body.Len(), nil
 }
 
+var bufioReaderPool sync.Pool
+
+// getBufioReader returns a pooled reader if there is one with the requested size.
+func getBufioReader(conn io.Reader, size int) *bufio.Reader {
+	if pooled, ok := bufioReaderPool.Get().(*bufio.Reader); ok && pooled.Size() == size {
+		pooled.Reset(conn)
+
+		return pooled
+	}
+
+	return bufio.NewReaderSize(conn, size)
+}
+
+// putBufioReader returns the reader to the pool, bytes returned from the reader must not be used afterwards.
+func putBufioReader(buf *bufio.Reader) {
+	buf.Reset(nil)
+	bufioReaderPool.Put(buf)
+}
+
 // parseResponseMaxSizeCB parses response from connection with unknown size up to max size (can be -1 for unlimited).
 //
 //nolint:gocognit,gocyclo // cannot be refactored easily
-func parseResponseMaxSizeCB(conn io.Reader, clb RowResultCB, maxReadSize int) (data []byte, totalBytesRead int, err error) {
+func parseResponseMaxSizeCB(conn io.Reader, clb RowResultCB, parser RowParser, maxReadSize int) (data []byte, totalBytesRead int, err error) {
 	if clb == nil {
 		return parseResponseMaxSize(conn, maxReadSize)
 	}
@@ -194,9 +214,12 @@ func parseResponseMaxSizeCB(conn io.Reader, clb RowResultCB, maxReadSize int) (d
 	if maxReadSize == -1 {
 		bufferSize = defaultBufferSize
 	}
-	buf := bufio.NewReaderSize(conn, bufferSize)
-	json := &rjson.ValueReader{}
-	var row []any
+	buf := getBufioReader(conn, bufferSize)
+	defer putBufioReader(buf)
+	if parser == nil {
+		parser = &anyRowParser{}
+	}
+	var row any
 
 reading:
 	for {
@@ -252,7 +275,7 @@ reading:
 
 			var jErr error
 			var pos int
-			row, pos, jErr = json.ReadArray(data)
+			row, pos, jErr = parser.ParseRow(data)
 			if jErr != nil {
 				// ReadSlice may reuse its buffer when we read the rest of the row.
 				data = bytes.Clone(data)
@@ -269,7 +292,7 @@ reading:
 					}
 				}
 				tryRecoverJSON(data[pos:], jErr)
-				row, pos, jErr = json.ReadArray(data)
+				row, pos, jErr = parser.ParseRow(data)
 				if jErr != nil && pos <= errPos && len(data) == prevLen {
 					return nil, 0, jErr
 				}

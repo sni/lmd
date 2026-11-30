@@ -62,7 +62,7 @@ func (s *SyncStrategyLastCheck) UpdateDelta(ctx context.Context, lastUpdate, now
 	}
 
 	if !updated {
-		_, _, err = store.updateDeltaHosts(ctx, filterStr)
+		_, err = store.updateDeltaHosts(ctx, filterStr)
 		if err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func (s *SyncStrategyLastCheck) UpdateDelta(ctx context.Context, lastUpdate, now
 	}
 
 	if !updated {
-		_, _, err = store.updateDeltaServices(ctx, filterStr)
+		_, err = store.updateDeltaServices(ctx, filterStr)
 		if err != nil {
 			return err
 		}
@@ -102,7 +102,7 @@ func (s *SyncStrategyLastCheck) UpdateTick(ctx context.Context) (err error) {
 	return nil
 }
 
-type fullUpdateCb func(context.Context, string) (ResultSet, []*ResultPrepared, error)
+type fullUpdateCb func(context.Context, string) (float64, error)
 
 // updateFullScan updates hosts and services tables by fetching some key indicator fields like last_check
 // downtimes or acknowledged status. If an update is required, the last_check timestamp is used as filter for a
@@ -185,7 +185,7 @@ func (s *SyncStrategyLastCheck) updateFullScan(ctx context.Context, store *DataS
 		filterList = append(filterList, timestampFilter...)
 	}
 
-	_, _, err = updateFn(ctx, strings.Join(filterList, ""))
+	_, err = updateFn(ctx, strings.Join(filterList, ""))
 	if err != nil {
 		return false, err
 	}

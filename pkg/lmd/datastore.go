@@ -6,12 +6,14 @@ import (
 	"runtime/trace"
 	"sort"
 	"strings"
+	"sync"
 	"unique"
 )
 
 // DataStore contains the actual data rows with a reference to the table and peer.
 type DataStore struct {
 	noCopy                  noCopy
+	deltaBatches            sync.Pool                      // reusable staging lists of delta updates
 	lock                    *TriggeredLock                 // lock used when accessing data field
 	index                   map[string]*DataRow            // access data rows from primary key, ex.: hostname or comment id
 	index2                  map[string]map[string]*DataRow // access data rows from 2 primary keys, ex.: host and service
@@ -467,34 +469,19 @@ func (d *DataStore) prepareDataUpdateSet(dataOffset int, res ResultSet, columns 
 			}
 		}
 
-		switch {
-		case lastUpdateResIdx >= 0 && lastCheckResIdx >= 0:
-			switch {
-			case interface2float64(resRow[lastUpdateResIdx]) != prep.DataRow.dataFloat[lastUpdateDataIdx]:
-				// last_update has changed -> always do a full update
-				prep.FullUpdate = true
-			case interface2int64(resRow[lastCheckResIdx]) != prep.DataRow.dataInt64[lastCheckDataIdx]:
-				// last_check has changed -> always do a full update
-				prep.FullUpdate = true
-			default:
-				// check both, last_check and last_update to catch up very fast checks which finish within the same second
-				continue
-			}
-		case lastUpdateResIdx >= 0:
-			if interface2float64(resRow[lastUpdateResIdx]) <= prep.DataRow.dataFloat[lastUpdateDataIdx] {
-				// if there is only a last_update column, we simply trust the core if an update is required
-				// skip update completely
-				continue
-			}
-			// last_update has changed -> always do a full update
-			prep.FullUpdate = true
-		case lastCheckResIdx < 0:
-			// no last_check column and no last_update -> always do a full update
-			prep.FullUpdate = true
-		case interface2int64(resRow[lastCheckResIdx]) != prep.DataRow.dataInt64[lastCheckDataIdx]:
-			// compare last check date and do a full update only if last check has changed
-			prep.FullUpdate = true
+		var lastCheck int64
+		var lastUpdate float64
+		if lastCheckResIdx >= 0 {
+			lastCheck = interface2int64(resRow[lastCheckResIdx])
 		}
+		if lastUpdateResIdx >= 0 {
+			lastUpdate = interface2float64(resRow[lastUpdateResIdx])
+		}
+		skip, full := deltaUpdateMode(prep.DataRow, lastCheckDataIdx, lastUpdateDataIdx, lastCheck, lastUpdate)
+		if skip {
+			continue
+		}
+		prep.FullUpdate = full
 
 		// prepare deduped strings if required
 		if prep.FullUpdate {
@@ -506,6 +493,20 @@ func (d *DataStore) prepareDataUpdateSet(dataOffset int, res ResultSet, columns 
 	}
 
 	return updateSet, nil
+}
+
+// maxLastUpdate returns the highest last_update value of the updated rows.
+func (d *DataStore) maxLastUpdate(dataOffset int, updateSet []*ResultPrepared) float64 {
+	var maxValue float64
+	_, lastUpdateResIdx := d.getUpdateColumn("last_update", dataOffset)
+	if lastUpdateResIdx < 0 {
+		return 0
+	}
+	for _, update := range updateSet {
+		maxValue = max(maxValue, interface2float64(update.ResultRow[lastUpdateResIdx]))
+	}
+
+	return maxValue
 }
 
 // getUpdateColumn returns data and result index for given column name, it panics if the column is not correct type.

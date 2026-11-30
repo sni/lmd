@@ -76,7 +76,7 @@ const (
 )
 
 // RowResultCB is a callback called for each result row.
-type RowResultCB func(row []any, numBytes int) error
+type RowResultCB func(row any, numBytes int) error
 
 // Peer is the object which handles collecting and updating data and connections.
 type Peer struct { //nolint:govet // not fieldalignment relevant
@@ -1086,7 +1086,7 @@ func (p *Peer) parseResponse(req *Request, conn io.ReadCloser, clb RowResultCB) 
 	}
 
 	// read result with unknown result size
-	b, _, err = parseResponseUndefinedSize(conn, clb)
+	b, _, err = parseResponseUndefinedSize(conn, clb, req.rowParser)
 	if err != nil && req.Command != "" {
 		// ignore errors for commands, might close connection immediately (and sending did work already...)
 		logWith(p, req).Tracef("ignoring error while reading command response: %s", err.Error())
@@ -1196,7 +1196,7 @@ func (p *Peer) parseResponseFixedSize(req *Request, conn io.ReadCloser, clb RowR
 	}
 
 	if clb != nil {
-		res, totalBytes, cErr := parseResponseFixedSize(conn, clb, expSize)
+		res, totalBytes, cErr := parseResponseFixedSize(conn, clb, req.rowParser, expSize)
 		if cErr != nil {
 			return res, fmt.Errorf("network read: %w", cErr)
 		}
@@ -1881,7 +1881,7 @@ func (p *Peer) waitCondition(ctx context.Context, waitChan chan struct{}, req *R
 		switch req.Table {
 		case TableHosts:
 			//nolint:contextcheck // need new context, peer would be marked as failed even if just the client context finishes
-			_, _, err = data.updateDeltaHosts(refreshCtx, fmt.Sprintf("Filter: name = %s\n", req.WaitObject))
+			_, err = data.updateDeltaHosts(refreshCtx, fmt.Sprintf("Filter: name = %s\n", req.WaitObject))
 		case TableServices:
 			tmp := strings.SplitN(req.WaitObject, ";", 2)
 			if len(tmp) < 2 {
@@ -1891,7 +1891,7 @@ func (p *Peer) waitCondition(ctx context.Context, waitChan chan struct{}, req *R
 				return nil
 			}
 			//nolint:contextcheck // need new context, peer would be marked as failed even if just the client context finishes
-			_, _, err = data.updateDeltaServices(refreshCtx, fmt.Sprintf("Filter: host_name = %s\nFilter: description = %s\n", tmp[0], tmp[1]))
+			_, err = data.updateDeltaServices(refreshCtx, fmt.Sprintf("Filter: host_name = %s\nFilter: description = %s\n", tmp[0], tmp[1]))
 		default:
 			//nolint:contextcheck // need new context, peer would be marked as failed even if just the client context finishes
 			err = data.updateFullTable(refreshCtx, req.Table)

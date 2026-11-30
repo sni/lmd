@@ -32,20 +32,11 @@ type DataRow struct {
 	lastUpdate            float64                // timestamp of last update
 }
 
-// NewDataRow creates a new DataRow.
-func NewDataRow(store *DataStore, raw []any, columns ColumnList, timestamp float64, setReferences bool) (d *DataRow, err error) {
-	if raw == nil {
-		// virtual tables without data have no references or ids
-		d = &DataRow{
-			lastUpdate: timestamp,
-			dataStore:  store,
-		}
-
-		return d, err
-	}
-
+// newDataRowStorage creates a new DataRow with empty storage for all columns of the table.
+func newDataRowStorage(store *DataStore, timestamp float64) *DataRow {
 	sizes := store.table.dataSizes
-	d = &DataRow{
+
+	return &DataRow{
 		lastUpdate:            timestamp,
 		dataStore:             store,
 		dataString:            make([]string, sizes[StringCol]),
@@ -58,6 +49,21 @@ func NewDataRow(store *DataStore, raw []any, columns ColumnList, timestamp float
 		dataInterfaceList:     make([][]any, sizes[InterfaceListCol]),
 		dataStringLarge:       make([]StringContainer, sizes[StringLargeCol]),
 	}
+}
+
+// NewDataRow creates a new DataRow.
+func NewDataRow(store *DataStore, raw []any, columns ColumnList, timestamp float64, setReferences bool) (d *DataRow, err error) {
+	if raw == nil {
+		// virtual tables without data have no references or ids
+		d = &DataRow{
+			lastUpdate: timestamp,
+			dataStore:  store,
+		}
+
+		return d, err
+	}
+
+	d = newDataRowStorage(store, timestamp)
 
 	err = d.UpdateValues(0, raw, columns, timestamp)
 	if err != nil {
@@ -819,37 +825,13 @@ func (d *DataRow) UpdateValues(dataOffset int, data []any, columns ColumnList, t
 		return fmt.Errorf("table %s update failed, data size mismatch, expected %d columns and got %d", d.dataStore.table.name.String(), len(columns), len(data))
 	}
 
+	var c cell
 	for idx, col := range columns {
-		localIndex := col.Index
 		if col.StorageType != LocalStore {
 			continue
 		}
-		if localIndex < 0 {
-			log.Panicf("%s: tried to update bad column, index %d - %s", d.dataStore.table.name.String(), localIndex, col.Name)
-		}
-		resIndex := idx + dataOffset
-		switch col.DataType {
-		case StringCol:
-			d.dataString[localIndex] = interface2stringValue(data[resIndex])
-		case StringListCol:
-			d.dataStringList[localIndex] = interface2stringList(data[resIndex], col.SortedList)
-		case StringLargeCol:
-			d.dataStringLarge[localIndex] = interface2stringLargeValue(data[resIndex])
-		case IntCol:
-			d.dataInt[localIndex] = interface2int8(data[resIndex])
-		case Int64Col:
-			d.dataInt64[localIndex] = interface2int64(data[resIndex])
-		case Int64ListCol:
-			d.dataInt64List[localIndex] = interface2int64list(data[resIndex])
-		case FloatCol:
-			d.dataFloat[localIndex] = interface2float64(data[resIndex])
-		case ServiceMemberListCol:
-			d.dataServiceMemberList[localIndex] = interface2serviceMemberList(data[resIndex])
-		case InterfaceListCol:
-			d.dataInterfaceList[localIndex] = interface2interfaceList(data[resIndex])
-		default:
-			log.Panicf("unsupported column %s (type %d) in table %s", col.Name, col.DataType, d.dataStore.table.name.String())
-		}
+		c.fromAny(col, data[idx+dataOffset])
+		d.setCell(col, &c)
 	}
 	if timestamp == 0 {
 		timestamp = currentUnixTime()

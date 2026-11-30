@@ -411,6 +411,27 @@ func (ds *DataStoreSet) createObjectByTypeComplete(ctx context.Context, table *T
 	return store, nil
 }
 
+// newInitialDataRow returns the data row of a parsed row and the number of values in the row.
+// Rows are already typed if they have been created by the initial row parser, otherwise they are generic values.
+func (ds *DataStoreSet) newInitialDataRow(store *DataStore, parser *initialRowParser, row any, columns ColumnList, now float64) (*DataRow, int, error) {
+	switch typed := row.(type) {
+	case *DataRow:
+		return typed, parser.numValues(), nil
+	case []any:
+		if len(typed) != len(columns) {
+			return nil, len(typed), nil
+		}
+		dRow, err := NewDataRow(store, typed, columns, now, false)
+		if err != nil {
+			return nil, len(typed), fmt.Errorf("creating new dataRow failed: %w", err)
+		}
+
+		return dRow, len(typed), nil
+	default:
+		return nil, 0, fmt.Errorf("unexpected row type: %T", row)
+	}
+}
+
 // createObjectByTypeCB fetches all static and dynamic data from the remote site and creates the initial table using callbacks.
 // It returns any error encountered.
 func (ds *DataStoreSet) createObjectByTypeCB(ctx context.Context, table *Table) (*DataStore, error) {
@@ -435,42 +456,28 @@ func (ds *DataStoreSet) createObjectByTypeCB(ctx context.Context, table *Table) 
 	rows := []*DataRow{}
 	keyLen := len(keys)
 	curRowNum := 0
+	parser := newInitialRowParser(store, columns, now)
 
 	for {
-		collectorReady := make(chan error, 1)
-		collector := make(chan []any, limit/4)
-		go func() {
-			// make sure we log panics properly
-			defer logPanicExitPeer(ds.peer)
-
-			for row := range collector {
-				dRow, err := NewDataRow(store, row, columns, now, false)
-				if err != nil {
-					close(collector)
-					collectorReady <- fmt.Errorf("creating new dataRow failed: %w", err)
-
-					return
-				}
-				rows = append(rows, dRow)
-			}
-
-			collectorReady <- nil
-		}()
-
 		req := &Request{
-			Table:   store.table.name,
-			Columns: keys,
-			Limit:   &limit,
-			Offset:  offset,
+			Table:     store.table.name,
+			Columns:   keys,
+			Limit:     &limit,
+			Offset:    offset,
+			rowParser: parser,
 		}
 		lastReq = req
 		peer.setQueryOptions(req)
 		fetched := 0
-		resMeta, err := peer.QueryCB(ctx, req, func(row []any, numBytes int) error {
+		resMeta, err := peer.QueryCB(ctx, req, func(row any, numBytes int) error {
 			fetched++
 			curRowNum++
-			if len(row) != keyLen {
-				err := fmt.Errorf("%s result set verification failed: len mismatch in row %d, expected %d columns and got %d", store.table.name.String(), curRowNum, keyLen, len(row))
+			dRow, numValues, err := ds.newInitialDataRow(store, parser, row, columns, now)
+			if err != nil {
+				return err
+			}
+			if numValues != keyLen {
+				err := fmt.Errorf("%s result set verification failed: len mismatch in row %d, expected %d columns and got %d", store.table.name.String(), curRowNum, keyLen, numValues)
 				if peer.errorCount.Load() > 0 {
 					// silently cancel, backend broke during initialization, should have been logged already
 					log.Debugf("error during %s initialization, but backend is already failed: %s", &table.name, err.Error())
@@ -481,26 +488,18 @@ func (ds *DataStoreSet) createObjectByTypeCB(ctx context.Context, table *Table) 
 				return err
 			}
 
-			collector <- row
+			rows = append(rows, dRow)
 			totalSize += numBytes
 
 			return nil
 		})
 		if err != nil {
 			log.Debugf("got %s result error: %s", tableName, err.Error())
-			close(collector)
 
 			return nil, err
 		}
 
 		totalFetchDuration += resMeta.Duration
-
-		// wait for collecting and processing all data rows
-		close(collector)
-		err = <-collectorReady
-		if err != nil {
-			return nil, err
-		}
 
 		if fetched == limit || offset > 0 {
 			logWith(peer, lastReq).Debugf("initial table: %15s - fetched bulk: %7d - %7d", tableName, offset+1, offset+fetched)
@@ -707,55 +706,119 @@ func (ds *DataStoreSet) updateFullTablesList(ctx context.Context, tables []Table
 	return err
 }
 
-// updateDeltaHosts update hosts by fetching all dynamic data with given filter
-// It returns any error encountered.
-func (ds *DataStoreSet) updateDeltaHosts(ctx context.Context, filterStr string) (res ResultSet, updateSet []*ResultPrepared, err error) {
-	table := ds.get(TableHosts)
-	if table == nil {
-		return nil, nil, fmt.Errorf("peer not ready, either not initialized or went offline recently")
-	}
-
-	req := &Request{
-		Table:     TableHosts,
-		Columns:   table.dynamicColumnNamesCache,
-		FilterStr: filterStr,
-	}
-	ds.peer.setQueryOptions(req)
-	res, meta, err := ds.peer.Query(ctx, req)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	dataOffset := 1
-	updateSet, err = ds.insertDeltaDataResult(dataOffset, res, meta, table)
-
-	return res, updateSet, err
+// updateDeltaHosts update hosts by fetching all dynamic data with given filter.
+// It returns the highest last_update value of the updated hosts.
+func (ds *DataStoreSet) updateDeltaHosts(ctx context.Context, filterStr string) (float64, error) {
+	return ds.updateDeltaTable(ctx, TableHosts, 1, filterStr)
 }
 
-// updateDeltaServices update services by fetching all dynamic data with given filter
-// It returns any error encountered.
-func (ds *DataStoreSet) updateDeltaServices(ctx context.Context, filterStr string) (res ResultSet, updateSet []*ResultPrepared, err error) {
-	table := ds.get(TableServices)
+// updateDeltaServices update services by fetching all dynamic data with given filter.
+// It returns the highest last_update value of the updated services.
+func (ds *DataStoreSet) updateDeltaServices(ctx context.Context, filterStr string) (float64, error) {
+	return ds.updateDeltaTable(ctx, TableServices, 2, filterStr)
+}
+
+// updateDeltaTable updates a table by fetching all dynamic data with given filter.
+// The dataOffset is the number of primary keys which are prepended to the dynamic columns.
+func (ds *DataStoreSet) updateDeltaTable(ctx context.Context, name TableName, dataOffset int, filterStr string) (float64, error) {
+	table := ds.get(name)
 	if table == nil {
-		return nil, nil, fmt.Errorf("peer not ready, either not initialized or went offline recently")
+		return 0, fmt.Errorf("peer not ready, either not initialized or went offline recently")
 	}
 
 	req := &Request{
-		Table:     TableServices,
+		Table:     name,
 		Columns:   table.dynamicColumnNamesCache,
 		FilterStr: filterStr,
 	}
 	ds.peer.setQueryOptions(req)
-	res, meta, err := ds.peer.Query(ctx, req)
-	if err != nil {
-		return nil, nil, err
+
+	// icinga2 RESTv1 backends do not stream json rows
+	if !ds.peer.hasFlag(Icinga2RestV1) {
+		if plan := newDeltaPlan(table, dataOffset); plan != nil {
+			return ds.updateDeltaTableTyped(ctx, table, req, plan)
+		}
 	}
 
-	dataOffset := 2
+	res, meta, err := ds.peer.Query(ctx, req)
+	if err != nil {
+		return 0, err
+	}
 
-	updateSet, err = ds.insertDeltaDataResult(dataOffset, res, meta, table)
+	updateSet, err := ds.insertDeltaDataResult(dataOffset, res, meta, table)
+	if err != nil {
+		return 0, err
+	}
 
-	return res, updateSet, err
+	return table.maxLastUpdate(dataOffset, updateSet), nil
+}
+
+// updateDeltaTableTyped reads the rows directly into typed values and updates the table in chunks, so the
+// result does not have to be kept in memory.
+func (ds *DataStoreSet) updateDeltaTableTyped(ctx context.Context, table *DataStore, req *Request, plan *deltaPlan) (maxLastUpdate float64, err error) {
+	parser := newDeltaRowParser(table, plan)
+	defer parser.release()
+	req.rowParser = parser
+	batch := parser.batch
+
+	var fetched, changed int
+	var durationLock, durationInsert time.Duration
+	flush := func() {
+		if len(batch.rows) == 0 {
+			return
+		}
+		time1 := time.Now()
+		table.lock.LockLowPriority(30 * time.Second)
+		durationLock += time.Since(time1)
+		time2 := time.Now()
+		batch.apply(currentUnixTime())
+		table.lock.Unlock()
+		durationInsert += time.Since(time2)
+		changed += len(batch.rows)
+		batch.clear()
+	}
+
+	meta, err := ds.peer.QueryCB(ctx, req, func(row any, _ int) error {
+		res, ok := row.(*deltaRow)
+		if !ok {
+			return fmt.Errorf("unexpected row type: %T", row)
+		}
+		fetched++
+		switch res.kind {
+		case deltaRowUnknown, deltaRowBadLength:
+			return parser.err(res)
+		case deltaRowUpdate:
+			batch.commit(res.row, res.full)
+			maxLastUpdate = max(maxLastUpdate, res.lastUpdate)
+			if len(batch.rows) >= deltaChunkRows {
+				flush()
+			}
+		case deltaRowSkip:
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	flush()
+
+	if fetched == 0 {
+		return 0, nil
+	}
+
+	updateType := "delta"
+	if fetched == len(table.data) {
+		updateType = "full"
+	}
+	p := ds.peer
+	tableName := table.table.name.String()
+	promObjectUpdate.WithLabelValues(p.Name, tableName).Add(float64(fetched))
+	logWith(p, meta.Request).Debugf("up. %-5s table: %15s - fetch: %9s - prep: %9s - lock: %9s - insert: %9s - fetched: %8d - changed: %8d - size: %8d kB",
+		updateType, tableName, meta.Duration.Truncate(time.Millisecond), "---", durationLock.Truncate(time.Millisecond),
+		durationInsert.Truncate(time.Millisecond), fetched, changed, meta.Size/1024)
+
+	return maxLastUpdate, nil
 }
 
 func (ds *DataStoreSet) insertDeltaDataResult(dataOffset int, res ResultSet, resMeta *ResultMetaData, table *DataStore) (updateSet []*ResultPrepared, err error) {
@@ -1081,11 +1144,11 @@ func (ds *DataStoreSet) updateTimeperiodsData(ctx context.Context, dataOffset in
 	// Update hosts and services with those changed timeperiods
 	for name, state := range changedTimeperiods {
 		logWith(ds).Debugf("timeperiod %s has changed to %v, need to update affected hosts/services", name, state)
-		_, _, err = ds.updateDeltaHosts(ctx, "Filter: check_period = "+name+"\nFilter: notification_period = "+name+"\nOr: 2\n")
+		_, err = ds.updateDeltaHosts(ctx, "Filter: check_period = "+name+"\nFilter: notification_period = "+name+"\nOr: 2\n")
 		if err != nil {
 			return err
 		}
-		_, _, err = ds.updateDeltaServices(ctx, "Filter: check_period = "+name+"\nFilter: notification_period = "+name+"\nOr: 2\n")
+		_, err = ds.updateDeltaServices(ctx, "Filter: check_period = "+name+"\nFilter: notification_period = "+name+"\nOr: 2\n")
 		if err != nil {
 			return err
 		}

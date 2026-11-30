@@ -60,7 +60,7 @@ func TestDSFullUpdate(t *testing.T) {
 
 	peer.scheduleImmediateUpdate()
 	data := peer.data.Load()
-	_, _, err := data.updateDeltaServices(t.Context(), fmt.Sprintf("Filter: host_name = %s\nFilter: description = %s\n", "test", "test"))
+	_, err := data.updateDeltaServices(t.Context(), fmt.Sprintf("Filter: host_name = %s\nFilter: description = %s\n", "test", "test"))
 	require.NoError(t, err)
 
 	err = cleanup()

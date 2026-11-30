@@ -178,11 +178,11 @@ func TestParseResultJSONRecoveryStopsAtInvalidValue(t *testing.T) {
 	require.Error(t, err)
 
 	for _, size := range []int{-1, len(data)} {
-		_, _, err = parseResponseMaxSizeCB(strings.NewReader(data), func([]any, int) error {
+		_, _, err = parseResponseMaxSizeCB(strings.NewReader(data), func(any, int) error {
 			t.Fatal("malformed row reached callback")
 
 			return nil
-		}, size)
+		}, nil, size)
 		require.Error(t, err)
 	}
 }
@@ -219,7 +219,8 @@ func TestParseResultJSONStreamFixedSize(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
@@ -275,7 +276,8 @@ func testParseResultJSONStreamFixedSizeKeepAlive(t *testing.T, lmd *Daemon, req 
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
@@ -340,14 +342,15 @@ func TestParseResultJSONStreamUnknownSize(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
 		return nil
 	}
 
-	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb)
+	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb, nil)
 
 	require.NoErrorf(t, err, "parser worked")
 	require.Nilf(t, res, "did not expect result for callback reading")
@@ -361,11 +364,11 @@ func TestParseResultJSONStreamIncompleteRow(t *testing.T) {
 	for _, suffix := range []string{"", `"service1"]]`} {
 		data := prefix + suffix
 		var rows ResultSet
-		_, bytesRead, err := parseResponseMaxSizeCB(strings.NewReader(data), func(row []any, _ int) error {
-			rows = append(rows, row)
+		_, bytesRead, err := parseResponseMaxSizeCB(strings.NewReader(data), func(row any, _ int) error {
+			rows = append(rows, row.([]any))
 
 			return nil
-		}, -1)
+		}, nil, -1)
 		if suffix == "" {
 			require.Error(t, err)
 			require.Empty(t, rows)
@@ -387,14 +390,15 @@ func TestParseResultJSONStreamUnknownSizeMultiLine(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
 		return nil
 	}
 
-	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb)
+	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb, nil)
 
 	require.NoErrorf(t, err, "parser worked")
 	require.Nilf(t, res, "did not expect result for callback reading")
@@ -412,14 +416,15 @@ func TestParseResultJSONStreamUnknownSizeMultiLineII(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
 		return nil
 	}
 
-	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb)
+	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb, nil)
 
 	require.NoErrorf(t, err, "parser worked")
 	require.Nilf(t, res, "did not expect result for callback reading")
@@ -433,14 +438,15 @@ func TestParseResultJSONStreamUnknownSizeMultiLineIII(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
 		return nil
 	}
 
-	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb)
+	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb, nil)
 
 	require.NoErrorf(t, err, "parser worked")
 	require.Nilf(t, res, "did not expect result for callback reading")
@@ -455,14 +461,15 @@ func TestParseResultJSONStreamUnknownSizeEmpty(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
 		return nil
 	}
 
-	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb)
+	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb, nil)
 
 	require.NoErrorf(t, err, "parser worked")
 	require.Nilf(t, res, "did not expect result for callback reading")
@@ -476,14 +483,15 @@ func TestParseResultJSONStreamUnknownSizeRecoverError(t *testing.T) {
 
 	results := ResultSet{}
 	numRead := 0
-	clb := func(row []any, numBytes int) error {
+	clb := func(rowAny any, numBytes int) error {
+		row, _ := rowAny.([]any)
 		results = append(results, row)
 		numRead += numBytes
 
 		return nil
 	}
 
-	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb)
+	res, _, err := parseResponseUndefinedSize(io.NopCloser(bytes.NewReader(data)), clb, nil)
 
 	require.NoErrorf(t, err, "parser worked")
 	require.Nilf(t, res, "did not expect result for callback reading")
