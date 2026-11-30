@@ -830,11 +830,11 @@ func (d *DataRow) UpdateValues(dataOffset int, data []any, columns ColumnList, t
 		resIndex := idx + dataOffset
 		switch col.DataType {
 		case StringCol:
-			d.dataString[localIndex] = *interface2string(data[resIndex])
+			d.dataString[localIndex] = interface2stringValue(data[resIndex])
 		case StringListCol:
 			d.dataStringList[localIndex] = interface2stringList(data[resIndex], col.SortedList)
 		case StringLargeCol:
-			d.dataStringLarge[localIndex] = *interface2stringLarge(data[resIndex])
+			d.dataStringLarge[localIndex] = interface2stringLargeValue(data[resIndex])
 		case IntCol:
 			d.dataInt[localIndex] = interface2int8(data[resIndex])
 		case Int64Col:
@@ -1070,31 +1070,30 @@ func interface2int64(raw any) int64 {
 	return val
 }
 
-func interface2string(raw any) *string {
+func interface2stringValue(raw any) string {
 	switch str := raw.(type) {
 	case string:
-		dedupedstring := unique.Make(str).Value()
-
-		return &dedupedstring
+		return unique.Make(str).Value()
 	case []byte:
-		dedupedstring := unique.Make(string(str)).Value()
-
-		return &dedupedstring
+		return unique.Make(string(str)).Value()
 	case *[]byte:
-		dedupedstring := unique.Make(string(*str)).Value()
-
-		return &dedupedstring
+		return unique.Make(string(*str)).Value()
 	case *string:
-		return str
+		return *str
 	case nil:
-		val := ""
-
-		return &val
+		return ""
 	}
 
-	dedupedstring := unique.Make(fmt.Sprintf("%v", raw)).Value()
+	return unique.Make(fmt.Sprintf("%v", raw)).Value()
+}
 
-	return &dedupedstring
+func interface2string(raw any) *string {
+	if str, ok := raw.(*string); ok {
+		return str
+	}
+	str := interface2stringValue(raw)
+
+	return &str
 }
 
 func interface2stringNoDedup(raw any) string {
@@ -1110,22 +1109,33 @@ func interface2stringNoDedup(raw any) string {
 	return fmt.Sprintf("%v", raw)
 }
 
-func interface2stringLarge(raw any) *StringContainer {
+func interface2stringLargeValue(raw any) StringContainer {
+	var cont StringContainer
 	switch str := raw.(type) {
-	case string:
-		return NewStringContainer(&str)
-	case *string:
-		return NewStringContainer(str)
-	case nil:
-		val := ""
-
-		return NewStringContainer(&val)
 	case *StringContainer:
-		return str
+		return *str
+	case string:
+		cont.Set(&str)
+	case *string:
+		cont.Set(str)
+	case nil:
+		empty := ""
+		cont.Set(&empty)
+	default:
+		str2 := fmt.Sprintf("%v", raw)
+		cont.Set(&str2)
 	}
-	str := fmt.Sprintf("%v", raw)
 
-	return NewStringContainer(&str)
+	return cont
+}
+
+func interface2stringLarge(raw any) *StringContainer {
+	if cont, ok := raw.(*StringContainer); ok {
+		return cont
+	}
+	cont := interface2stringLargeValue(raw)
+
+	return &cont
 }
 
 func interface2stringList(raw any, sorted bool) []string {
@@ -1214,8 +1224,8 @@ func interface2serviceMemberList(raw any) []ServiceMember {
 		for i := range list {
 			if l2, ok := list[i].([]any); ok {
 				if len(l2) == 2 {
-					val[i][0] = *interface2string(l2[0])
-					val[i][1] = *interface2string(l2[1])
+					val[i][0] = interface2stringValue(l2[0])
+					val[i][1] = interface2stringValue(l2[1])
 				}
 			}
 		}
@@ -1275,9 +1285,7 @@ func interface2hashmap(raw any) map[string]string {
 		for _, tupleInterface := range list {
 			if tuple, ok := tupleInterface.([]any); ok {
 				if len(tuple) == 2 {
-					k := interface2string(tuple[0])
-					s := interface2string(tuple[1])
-					val[*k] = *s
+					val[interface2stringValue(tuple[0])] = interface2stringValue(tuple[1])
 				}
 			}
 		}
@@ -1289,8 +1297,7 @@ func interface2hashmap(raw any) map[string]string {
 			if s, ok := v.(string); ok {
 				val[k] = s
 			} else {
-				s := interface2string(v)
-				val[k] = *s
+				val[k] = interface2stringValue(v)
 			}
 		}
 
