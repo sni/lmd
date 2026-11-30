@@ -1,9 +1,8 @@
 package lmd
 
 import (
-	"bytes"
 	"fmt"
-	"io"
+	"sync"
 	"unique"
 
 	"github.com/klauspost/compress/zstd"
@@ -83,15 +82,14 @@ func (s *StringContainer) StringRef() *string {
 	if s.compressedData == nil {
 		return &s.stringData
 	}
-	decoder, err := zstd.NewReader(bytes.NewReader(s.compressedData))
+	decoder, err := zstdDecoder()
 	if err != nil {
 		log.Errorf("failed to create compressed reader: %s", err.Error())
 		str := ""
 
 		return &str
 	}
-	buf, err := io.ReadAll(decoder)
-	decoder.Close()
+	buf, err := decoder.DecodeAll(s.compressedData, nil)
 	if err != nil {
 		log.Errorf("failed to read compressed data: %s", err.Error())
 		str := ""
@@ -104,23 +102,33 @@ func (s *StringContainer) StringRef() *string {
 	return &str
 }
 
+// zstdConcurrency limits the retained encoder memory, compressing takes only microseconds.
+const zstdConcurrency = 4
+
+// zstd encoders and decoders are expensive to create (megabytes of buffers), but EncodeAll/DecodeAll are safe to share.
+var (
+	zstdEncoders sync.Map // zstd.EncoderLevel -> *zstd.Encoder
+	zstdDecoder  = sync.OnceValues(func() (*zstd.Decoder, error) { return zstd.NewReader(nil) })
+)
+
+func zstdEncoder(level zstd.EncoderLevel) (*zstd.Encoder, error) {
+	if enc, ok := zstdEncoders.Load(level); ok {
+		return enc.(*zstd.Encoder), nil //nolint:forcetypeassert // only encoders are stored
+	}
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(level), zstd.WithEncoderConcurrency(zstdConcurrency))
+	if err != nil {
+		return nil, fmt.Errorf("compress error: %s", err.Error())
+	}
+	actual, _ := zstdEncoders.LoadOrStore(level, enc)
+
+	return actual.(*zstd.Encoder), nil //nolint:forcetypeassert // only encoders are stored
+}
+
 func compressWithZSTD(input []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	encoder, err := zstd.NewWriter(&buf, zstd.WithEncoderLevel(CompressionLevel))
+	encoder, err := zstdEncoder(CompressionLevel)
 	if err != nil {
-		return nil, fmt.Errorf("compress error: %s", err.Error())
+		return nil, err
 	}
 
-	_, err = encoder.Write(input)
-	if err != nil {
-		_ = encoder.Close() // Close should be called even on errors
-
-		return nil, fmt.Errorf("compress error: %s", err.Error())
-	}
-
-	if err := encoder.Close(); err != nil {
-		return nil, fmt.Errorf("compress error: %s", err.Error())
-	}
-
-	return buf.Bytes(), nil
+	return encoder.EncodeAll(input, nil), nil
 }
