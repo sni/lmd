@@ -56,14 +56,14 @@ func (s *peerStream) start(ctx context.Context, peer *Peer) {
 		return
 	}
 	var request strings.Builder
-	request.WriteString("STREAM 1\n")
+	request.WriteString("STREAM\n")
 	for _, name := range streamTables {
 		table := store.get(name)
 		if table == nil {
 			return
 		}
 		columns, _ := table.streamColumns()
-		fmt.Fprintf(&request, "%s: %s\n", name.String(), strings.Join(columns, " "))
+		fmt.Fprintf(&request, "%s\nColumns: %s\n", name.String(), strings.Join(columns, " "))
 	}
 	request.WriteByte('\n')
 	ctx, cancel := context.WithCancel(ctx)

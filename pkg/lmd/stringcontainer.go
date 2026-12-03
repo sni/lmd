@@ -78,6 +78,13 @@ func (s *StringContainer) String() string {
 }
 
 // StringRef returns the string data.
+// StringLargeChanged reports whether the container's value differs from data.
+// It avoids decompression: an empty container always counts as changed, a
+// compressed one cannot be compared cheaply, so it is treated as changed.
+func (s *StringContainer) StringLargeChanged(data string) bool {
+	return s.stringData == "" || s.stringData != data
+}
+
 func (s *StringContainer) StringRef() *string {
 	if s.compressedData == nil {
 		return &s.stringData

@@ -23,6 +23,21 @@ func TestStringContainerCompression(t *testing.T) {
 	assert.Equal(t, str, cont.String())
 }
 
+func TestStringContainerStringLargeChanged(t *testing.T) {
+	str := "same value"
+	cont := NewStringContainer(&str)
+	if cont.StringLargeChanged(str) {
+		t.Fatal("same uncompressed value must not count as changed")
+	}
+	if !cont.StringLargeChanged("other value") {
+		t.Fatal("different value must count as changed")
+	}
+	empty := ""
+	if !NewStringContainer(&empty).StringLargeChanged("") {
+		t.Fatal("empty container must count as changed")
+	}
+}
+
 func TestStringContainerNoCompression(t *testing.T) {
 	var teststring strings.Builder
 	for i := range [100]int{} {

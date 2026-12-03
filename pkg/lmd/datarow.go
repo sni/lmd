@@ -834,7 +834,10 @@ func (d *DataRow) UpdateValues(dataOffset int, data []any, columns ColumnList, t
 		case StringListCol:
 			d.dataStringList[localIndex] = interface2stringList(data[resIndex], col.SortedList)
 		case StringLargeCol:
-			d.dataStringLarge[localIndex] = interface2stringLargeValue(data[resIndex])
+			str, isStr := data[resIndex].(string)
+			if d.dataStringLarge[localIndex].StringLargeChanged(str) || !isStr {
+				d.dataStringLarge[localIndex] = interface2stringLargeValue(data[resIndex])
+			}
 		case IntCol:
 			d.dataInt[localIndex] = interface2int8(data[resIndex])
 		case Int64Col:
