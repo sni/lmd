@@ -478,6 +478,8 @@ func (p *Peer) updateLoop(ctx context.Context) {
 	}
 
 	var lastErr error
+	stream := peerStream{}
+	defer stream.stop()
 	ticker := time.NewTicker(UpdateLoopTickerInterval)
 	for {
 		var loopErr error
@@ -493,7 +495,12 @@ func (p *Peer) updateLoop(ctx context.Context) {
 
 			return
 		case <-ticker.C:
+			if p.config.Streaming {
+				stream.start(ctx, p)
+			}
 			ok, loopErr = p.tryUpdate(ctx)
+		case frame := <-stream.frames:
+			loopErr = stream.apply(ctx, frame)
 		}
 		duration := time.Since(time1)
 		lastErr = p.initTablesIfRestartRequiredError(ctx, loopErr)

@@ -27,6 +27,7 @@ type DataStoreSet struct {
 	tableServices      atomic.Pointer[DataStore]
 	tableStatus        atomic.Pointer[DataStore]
 	tableTimeperiods   atomic.Pointer[DataStore]
+	streaming          atomic.Bool
 }
 
 func NewDataStoreSet(peer *Peer) *DataStoreSet {
@@ -572,11 +573,13 @@ func (ds *DataStoreSet) tryTimeperiodsUpdate(ctx context.Context) (ok bool, err 
 func (ds *DataStoreSet) timeperiodsUpdate(ctx context.Context) (err error) {
 	peer := ds.peer
 	t1 := time.Now()
-	err = ds.updateFullTablesList(ctx, []TableName{TableTimeperiods, TableHostgroups, TableServicegroups})
-	duration := time.Since(t1).Truncate(time.Millisecond)
-	logWith(peer).Debugf("updating timeperiods and host/servicegroup statistics completed (%s)", duration)
-	if err != nil {
-		return err
+	if !ds.streaming.Load() {
+		err = ds.updateFullTablesList(ctx, []TableName{TableTimeperiods, TableHostgroups, TableServicegroups})
+		duration := time.Since(t1).Truncate(time.Millisecond)
+		logWith(peer).Debugf("updating timeperiods and host/servicegroup statistics completed (%s)", duration)
+		if err != nil {
+			return err
+		}
 	}
 	if err2 := peer.requestLocaltime(ctx); err2 != nil {
 		return err2
@@ -662,6 +665,9 @@ func (ds *DataStoreSet) updateFull(ctx context.Context) (err error) {
 func (ds *DataStoreSet) updateDelta(ctx context.Context, lastUpdate, now float64) (err error) {
 	ds.peer.lastUpdate.Set(now)
 	ds.peer.forceDelta.Store(false)
+	if ds.streaming.Load() {
+		return nil
+	}
 
 	// update status table
 	err = ds.updateFullTablesList(ctx, Objects.StatusTables)

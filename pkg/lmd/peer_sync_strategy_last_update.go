@@ -70,6 +70,11 @@ func (s *SyncStrategyLastUpdate) UpdateTick(ctx context.Context) (err error) {
 		return err
 	}
 
+	if store.streaming.Load() {
+		store.peer.forceComments.Store(false)
+
+		return nil
+	}
 	err = store.tryOnDemandComDownUpdate(ctx)
 	if err != nil {
 		return err

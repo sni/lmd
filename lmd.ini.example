@@ -154,6 +154,9 @@ source = ["192.168.33.10:6557", "192.168.33.20:6557"]
 name   = "Local Site"
 id     = "id3"
 source = ["/var/tmp/nagios/run/live.sock"]
+# Receive live rows from a Naemon Livestatus peer that supports STREAM 1.
+# LMD uses ordinary polling until the stream is ready and after disconnects.
+#streaming = true
 
 # use tcp connections with ipv6 address
 [[Connections]]

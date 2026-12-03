@@ -36,6 +36,7 @@ type Connection struct {
 	Flags          []string `toml:"flags"`
 	TLSSkipVerify  int      `toml:"tlsskipverify"`
 	NoConfigTool   int      `toml:"noconfigtool"` // skip adding config tool to sites query
+	Streaming      bool     `toml:"streaming"`
 }
 
 // hasFlag returns true if the given flag string is set on this connection.
