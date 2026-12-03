@@ -63,7 +63,7 @@ func (s *peerStream) start(ctx context.Context, peer *Peer) {
 			return
 		}
 		columns, _ := table.streamColumns()
-		fmt.Fprintf(&request, "%s\nColumns: %s\n", name.String(), strings.Join(columns, " "))
+		fmt.Fprintf(&request, "GET %s\nColumns: %s\n", name.String(), strings.Join(columns, " "))
 	}
 	request.WriteByte('\n')
 	ctx, cancel := context.WithCancel(ctx)
