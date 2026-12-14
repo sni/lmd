@@ -113,6 +113,7 @@ func (pm *PeerMap) Replace(peers []*Peer) {
 	size := len(peers)
 
 	// create a new map
+	old := pm.load()
 	newMap := &peerMap{
 		refs:  make(map[string]*Peer, size),
 		peers: make([]*Peer, 0, size),
@@ -123,6 +124,12 @@ func (pm *PeerMap) Replace(peers []*Peer) {
 		newMap.refs[peer.ID] = peer
 		newMap.peers = append(newMap.peers, peer)
 		newMap.keys = append(newMap.keys, peer.ID)
+	}
+
+	for id, peer := range old.refs {
+		if newPeer, ok := newMap.refs[id]; !ok || newPeer.Name != peer.Name {
+			deletePeerMetrics(peer.Name)
+		}
 	}
 
 	// store the new map

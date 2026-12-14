@@ -217,6 +217,19 @@ var (
 	)
 )
 
+func deletePeerMetrics(peerName string) {
+	labels := prometheus.Labels{"peer": peerName}
+	promPeerConnections.DeletePartialMatch(labels)
+	promPeerFailedConnections.DeletePartialMatch(labels)
+	promPeerQueries.DeletePartialMatch(labels)
+	promPeerBytesSend.DeletePartialMatch(labels)
+	promPeerBytesReceived.DeletePartialMatch(labels)
+	promPeerUpdates.DeletePartialMatch(labels)
+	promPeerUpdateDuration.DeletePartialMatch(labels)
+	promObjectCount.DeletePartialMatch(labels)
+	promObjectUpdate.DeletePartialMatch(labels)
+}
+
 func initPrometheus(lmd *Daemon) (prometheusListener io.Closer) {
 	if lmd.Config.ListenPrometheus != "" {
 		listener, err := net.Listen("tcp", lmd.Config.ListenPrometheus)
