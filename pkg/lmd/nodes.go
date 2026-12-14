@@ -626,6 +626,8 @@ func (n *Nodes) sendPing(ctx context.Context, node *NodeAddress, initializing bo
 	})
 	if err != nil {
 		log.Debugf("node sendquery failed: %e", err)
+
+		return false, false
 	}
 
 	<-done
