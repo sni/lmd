@@ -981,7 +981,7 @@ func getMinimalTLSConfig(localConfig *Config) *tls.Config {
 	}
 	if localConfig.TLSMinVersion != "" {
 		tlsMinVersion, err := parseTLSMinVersion(localConfig.TLSMinVersion)
-		if err != nil {
+		if err == nil {
 			config.MinVersion = tlsMinVersion
 		}
 	}

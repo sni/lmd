@@ -142,7 +142,7 @@ func NewConfig(files []string) *Config {
 		CompressionLevel:           5,
 		MaxClockDelta:              10,
 		UpdateOffset:               3,
-		TLSMinVersion:              "tls1.1",
+		TLSMinVersion:              "tls1.2",
 		MaxParallelPeerConnections: 3,
 		MaxQueryFilter:             DefaultMaxQueryFilter,
 		MaxQuerySize:               DefaultMaxQuerySize,
