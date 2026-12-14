@@ -1,6 +1,6 @@
 module github.com/sni/lmd/v2
 
-go 1.26.3
+go 1.27.5
 
 replace pkg/lmd => ./pkg/lmd
 
