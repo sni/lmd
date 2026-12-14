@@ -2419,6 +2419,7 @@ func (p *Peer) getTLSClientConfig() (*tls.Config, error) {
 	}
 
 	if p.config.TLSSkipVerify > 0 || p.lmd.Config.SkipSSLCheck > 0 {
+		//nolint:gosec // the config explicitly turns certificate verification off
 		config.InsecureSkipVerify = true
 	}
 
