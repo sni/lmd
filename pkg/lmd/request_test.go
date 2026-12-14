@@ -71,6 +71,26 @@ func TestRequestMaxQuerySize(t *testing.T) {
 	assert.Len(t, req.Filter, 1)
 }
 
+// Column-less distributed requests must not panic; the receiver defaults to all columns.
+func TestDistributedColumnlessRequest(t *testing.T) {
+	lmd := createTestLMDInstance()
+	req, _, err := NewRequest(t.Context(), lmd, bufio.NewReader(strings.NewReader("GET hosts\n\n")), ParseDefault)
+	require.NoError(t, err)
+	require.Empty(t, req.Columns)
+
+	requestData := req.buildDistributedRequestData([]string{"mockid0"})
+	assert.NotContains(t, requestData, "columns")
+
+	body, err := json.Marshal(requestData)
+	require.NoError(t, err)
+	var remoteData map[string]any
+	require.NoError(t, json.Unmarshal(body, &remoteData))
+
+	remoteReq, err := parseRequestDataToRequest(remoteData, lmd.Config.MaxQuerySize)
+	require.NoError(t, err)
+	assert.Equal(t, req.RequestColumns, remoteReq.RequestColumns)
+}
+
 func TestRequestHeaderTable(t *testing.T) {
 	lmd := createTestLMDInstance()
 	buf := bufio.NewReader(bytes.NewBufferString("GET hosts\n"))
