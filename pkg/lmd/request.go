@@ -303,6 +303,28 @@ func (req *Request) commandString() (str string) {
 	return str
 }
 
+const (
+	// MaxQuerySortCount caps sort fields per request to prevent sort amplification.
+	MaxQuerySortCount = 200
+
+	// MaxColumnCount caps requested columns per request; Livestatus tables have under 100 columns.
+	MaxColumnCount = 200
+)
+
+// checkQueryShape enforces the per-request filter, sort and column limits.
+func (req *Request) checkQueryShape(maxFilter int) error {
+	switch {
+	case maxFilter > 0 && req.NumFilter > maxFilter:
+		return fmt.Errorf("bad request: maximum number of query filter reached")
+	case len(req.Sort) > MaxQuerySortCount:
+		return fmt.Errorf("bad request: maximum number of sort fields reached")
+	case len(req.Columns) > MaxColumnCount:
+		return fmt.Errorf("bad request: maximum number of columns reached")
+	}
+
+	return nil
+}
+
 // NewRequest reads a buffer and creates a new request object.
 // It returns the request along with the number of bytes read and any error.
 func NewRequest(ctx context.Context, lmd *Daemon, buf *bufio.Reader, options ParseOptions) (req *Request, size int, err error) {
@@ -357,8 +379,8 @@ func NewRequest(ctx context.Context, lmd *Daemon, buf *bufio.Reader, options Par
 		if perr != nil {
 			return nil, 0, fmt.Errorf("bad request: %s in: %s", perr.Error(), line)
 		}
-		if lmd.Config.MaxQueryFilter > 0 && req.NumFilter > lmd.Config.MaxQueryFilter {
-			return nil, 0, fmt.Errorf("bad request: maximum number of query filter reached")
+		if shapeErr := req.checkQueryShape(lmd.Config.MaxQueryFilter); shapeErr != nil {
+			return nil, 0, shapeErr
 		}
 		if errors.Is(berr, io.EOF) {
 			req.KeepAlive = false
