@@ -991,7 +991,7 @@ func getMinimalTLSConfig(localConfig *Config) *tls.Config {
 
 func fmtHTTPerr(req *http.Request, err error) string {
 	if req != nil {
-		return fmt.Sprintf("%s: %v", req.URL.String(), err)
+		return fmt.Sprintf("%s: %v", redactURLUserinfo(req.URL.String()), err)
 	}
 
 	return err.Error()

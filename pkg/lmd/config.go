@@ -292,17 +292,21 @@ func (conf *Config) LogConfig() {
 	arg, _ := jsoniter.MarshalIndent(os.Args, "", "  ")
 	cfg, _ := jsoniter.MarshalIndent(*conf, "", "  ")
 
+	replaceAuthSet := regexp.MustCompile(`"Auth": ".+",`)
+	replaceAuthEmp := regexp.MustCompile(`"Auth": "",`)
+	replaceURLCreds := regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
+
 	log.Debug("command line arguments:")
 	for s := range strings.SplitSeq(string(arg), "\n") {
+		s = replaceURLCreds.ReplaceAllString(s, "$1<hidden>@")
 		log.Debugf("args: %s", s)
 	}
 
-	replaceAuthSet := regexp.MustCompile(`"Auth": ".+",`)
-	replaceAuthEmp := regexp.MustCompile(`"Auth": "",`)
 	log.Debug("effective configuration:")
 	for s := range strings.SplitSeq(string(cfg), "\n") {
 		s = replaceAuthSet.ReplaceAllString(s, `"Auth": "<hidden>",`)
 		s = replaceAuthEmp.ReplaceAllString(s, `"Auth": "<empty>",`)
+		s = replaceURLCreds.ReplaceAllString(s, "$1<hidden>@")
 		log.Debugf("conf: %s", s)
 	}
 }

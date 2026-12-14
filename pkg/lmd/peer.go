@@ -1304,7 +1304,7 @@ func (p *Peer) tryConnection(req *Request, source []string) (conn net.Conn, conn
 		if err == nil {
 			promPeerConnections.WithLabelValues(p.Name).Inc()
 			if num > 0 {
-				logWith(p).Infof("active source changed to %s", peerAddr)
+				logWith(p).Infof("active source changed to %s", redactURLUserinfo(peerAddr))
 				p.resetFlags()
 			}
 
@@ -1321,10 +1321,10 @@ func (p *Peer) tryConnection(req *Request, source []string) (conn net.Conn, conn
 func (p *Peer) openConnection(peerAddr string, connType ConnectionType) (conn net.Conn, err error) {
 	switch connType {
 	case ConnTypeTCP:
-		logWith(p).Tracef("doing tcp connection test: %s", peerAddr)
+		logWith(p).Tracef("doing tcp connection test: %s", redactURLUserinfo(peerAddr))
 		conn, err = net.DialTimeout("tcp", peerAddr, time.Duration(p.lmd.Config.ConnectTimeout)*time.Second)
 	case ConnTypeUnix:
-		logWith(p).Tracef("doing socket connection test: %s", peerAddr)
+		logWith(p).Tracef("doing socket connection test: %s", redactURLUserinfo(peerAddr))
 		conn, err = net.DialTimeout("unix", peerAddr, time.Duration(p.lmd.Config.ConnectTimeout)*time.Second)
 	case ConnTypeTLS:
 		tlsConfig, cErr := p.getTLSClientConfig()
@@ -1333,7 +1333,7 @@ func (p *Peer) openConnection(peerAddr string, connType ConnectionType) (conn ne
 		} else {
 			dialer := new(net.Dialer)
 			dialer.Timeout = time.Duration(p.lmd.Config.ConnectTimeout) * time.Second
-			logWith(p).Tracef("doing tls connection test: %s", peerAddr)
+			logWith(p).Tracef("doing tls connection test: %s", redactURLUserinfo(peerAddr))
 			conn, err = tls.DialWithDialer(dialer, "tcp", peerAddr, tlsConfig)
 		}
 	case ConnTypeHTTP:
@@ -1441,7 +1441,7 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 		logContext = append(logContext, req)
 	}
 
-	logWith(logContext...).Debugf("connection error %s: %s", p.peerAddr.Get(), err)
+	logWith(logContext...).Debugf("connection error %s: %s", redactURLUserinfo(p.peerAddr.Get()), err)
 	p.lastError.Set(strings.TrimSpace(err.Error()))
 	p.errorCount.Add(1)
 
@@ -1483,7 +1483,7 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 	}
 
 	if numAllSources > 1 {
-		logWith(logContext...).Debugf("trying next one: %s", p.peerAddr.Get())
+		logWith(logContext...).Debugf("trying next one: %s", redactURLUserinfo(p.peerAddr.Get()))
 	}
 }
 
@@ -2395,7 +2395,7 @@ func logPanicExitPeer(peer *Peer) {
 func (p *Peer) logPeerStatus(logger func(string, ...any)) {
 	peerFlags := OptionalFlags(atomic.LoadUint32(&p.flags))
 	peerState := p.peerState.Get()
-	logger("PeerAddr:              %s", p.peerAddr.Get())
+	logger("PeerAddr:              %s", redactURLUserinfo(p.peerAddr.Get()))
 	logger("Idling:                %v", p.idling.Load())
 	logger("Paused:                %v", p.paused.Load())
 	logger("ResponseTime:          %.3fs", p.responseTime.Get())
