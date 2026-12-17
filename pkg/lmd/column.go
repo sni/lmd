@@ -2,6 +2,7 @@ package lmd
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -16,6 +17,16 @@ type VirtualColumnMapEntry struct {
 	statusKey   PeerStatusKey
 }
 
+func redactURLUserinfo(addr string) string {
+	parsed, err := url.Parse(addr)
+	if err != nil || parsed.User == nil {
+		return addr
+	}
+	parsed.User = nil
+
+	return parsed.String()
+}
+
 // VirtualColumnList maps the virtual columns with the peer status map entry.
 // Must have either a StatusKey or a ResolveFunc set.
 var VirtualColumnList = []VirtualColumnMapEntry{
@@ -26,7 +37,7 @@ var VirtualColumnList = []VirtualColumnMapEntry{
 	{name: "parent", statusKey: PeerParent},
 
 	// fetched on the fly
-	{name: "addr", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.peerAddr.Get() }},
+	{name: "addr", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return redactURLUserinfo(p.peerAddr.Get()) }},
 	{name: "status", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.peerState.Get() }},
 	{name: "bytes_send", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.bytesSend.Load() }},
 	{name: "bytes_received", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.bytesReceived.Load() }},
