@@ -456,6 +456,11 @@ func (p *Peer) setHTTPClient() {
 	client := NewLMDHTTPClient(tlsConfig, p.config.Proxy, time.Duration(p.lmd.Config.ConnectTimeout)*time.Second)
 	client.Timeout = time.Duration(p.lmd.Config.NetTimeout) * time.Second
 
+	// give initial sync more time
+	if p.peerState.Get() == PeerStatusSyncing {
+		client.Timeout *= 2
+	}
+
 	logWith(p).Debugf("set new http client cache")
 	p.cache.HTTPClient = client
 }
@@ -1131,8 +1136,14 @@ func closeWrite(conn net.Conn) (err error) {
 }
 
 func (p *Peer) socketSendQuery(query string, conn net.Conn) (int, error) {
+	// give initial sync more time
+	timeout := p.lmd.Config.NetTimeout
+	if p.peerState.Get() == PeerStatusSyncing {
+		timeout *= 2
+	}
+
 	// set read timeout
-	err := conn.SetDeadline(time.Now().Add(time.Duration(p.lmd.Config.NetTimeout) * time.Second))
+	err := conn.SetDeadline(time.Now().Add(time.Duration(timeout) * time.Second))
 	if err != nil {
 		return 0, fmt.Errorf("conn.SetDeadline: %w", err)
 	}
@@ -1473,7 +1484,7 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 	lastOnline := p.lastOnline.Get()
 	logWith(logContext...).Debugf("last online: %s", timeOrNever(lastOnline))
 	if lastOnline < now-float64(p.lmd.Config.StaleBackendTimeout) || (p.errorCount.Load() > int64(numAllSources) && lastOnline <= 0) {
-		if peerState != PeerStatusDown && peerState != PeerStatusSyncing {
+		if peerState != PeerStatusDown && !p.errorLogged.Load() {
 			logWith(logContext...).Infof("site state changed %s -> offline: %s", peerState.String(), err.Error())
 			p.errorLogged.Store(true)
 		}
