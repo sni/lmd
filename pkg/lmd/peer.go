@@ -78,6 +78,18 @@ const (
 // RowResultCB is a callback called for each result row.
 type RowResultCB func(row []any, numBytes int) error
 
+func readAllLimited(reader io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, int64(MaxJSONResponseSize)+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > int64(MaxJSONResponseSize) {
+		return nil, fmt.Errorf("response size exceeds maximum allowed size: %d", int64(MaxJSONResponseSize))
+	}
+
+	return data, nil
+}
+
 // Peer is the object which handles collecting and updating data and connections.
 type Peer struct { //nolint:govet // not fieldalignment relevant
 	noCopy          noCopy
@@ -2197,8 +2209,10 @@ func (p *Peer) extractHTTPResponse(req *Request, response *http.Response, clb Ro
 			return contents, fmt.Errorf("io error: %s", err.Error())
 		}
 	} else {
-		contents, err = io.ReadAll(response.Body)
+		contents, err = readAllLimited(response.Body)
 		if err != nil {
+			_ = response.Body.Close()
+
 			return contents, fmt.Errorf("io error: %s", err.Error())
 		}
 	}
@@ -2907,16 +2921,17 @@ func (p *Peer) logHTTPResponse(query *Request, res *http.Response, contents []by
 	}
 
 	logWith(p, query).Tracef("***************** HTTP Response *****************")
-	responseBytes, err := httputil.DumpResponse(res, len(contents) == 0)
+	responseBytes, err := httputil.DumpResponse(res, false)
 	if err != nil {
 		logWith(p, query).Debugf("failed to dump http response: %s", err)
 	}
 	if len(contents) > 0 {
 		responseBytes = append(responseBytes, contents...)
-	}
-	contents, err = io.ReadAll(res.Body)
-	if err == nil {
-		responseBytes = append(responseBytes, contents...)
+	} else {
+		contents, err = readAllLimited(res.Body)
+		if err == nil {
+			responseBytes = append(responseBytes, contents...)
+		}
 	}
 
 	logWith(p, query).Tracef("%s", string(responseBytes))
@@ -2925,7 +2940,7 @@ func (p *Peer) logHTTPResponse(query *Request, res *http.Response, contents []by
 // extra json data from cli response
 // returns the actual header along with the json data as bytes.
 func (p *Peer) extractThrukHTTPResponseTriple(headerBytes []byte, conn io.ReadCloser) (data []byte, readBuffer io.ReadCloser, err error) {
-	data, err = io.ReadAll(conn)
+	data, err = readAllLimited(conn)
 	if err != nil && errors.Is(err, io.EOF) {
 		err = nil
 	}
