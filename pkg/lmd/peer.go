@@ -1453,7 +1453,7 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 	}
 
 	logWith(logContext...).Debugf("connection error %s: %s", redactURLUserinfo(p.peerAddr.Get()), err)
-	p.lastError.Set(strings.TrimSpace(err.Error()))
+	p.lastError.Set(redactURLUserinfo(strings.TrimSpace(err.Error())))
 	p.errorCount.Add(1)
 
 	numSources := len(source)

@@ -3,6 +3,7 @@ package lmd
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -17,14 +18,27 @@ type VirtualColumnMapEntry struct {
 	statusKey   PeerStatusKey
 }
 
-func redactURLUserinfo(addr string) string {
-	parsed, err := url.Parse(addr)
-	if err != nil || parsed.User == nil {
-		return addr
-	}
-	parsed.User = nil
+var urlInTextRe = regexp.MustCompile(`https?://\S+`)
 
-	return parsed.String()
+// redactURLUserinfo removes the userinfo from a URL, or from every URL
+// embedded in arbitrary text (e.g. http.Client.Do error strings).
+// shortcut: trailing punctuation like ",;:.'` is not part of the URL;
+// drop more only if a real URL ends that way.
+func redactURLUserinfo(text string) string {
+	if !strings.Contains(text, "@") {
+		return text
+	}
+
+	return urlInTextRe.ReplaceAllStringFunc(text, func(token string) string {
+		urlStr := strings.TrimRight(token, `",;:'`)
+		parsed, err := url.Parse(urlStr)
+		if err != nil || parsed.User == nil {
+			return token
+		}
+		parsed.User = nil
+
+		return parsed.String() + token[len(urlStr):]
+	})
 }
 
 // VirtualColumnList maps the virtual columns with the peer status map entry.
