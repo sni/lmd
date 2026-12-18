@@ -915,6 +915,9 @@ func (ds *DataStoreSet) updateDeltaCommentsOrDowntimes(ctx context.Context, name
 	if store == nil {
 		return nil
 	}
+	if widthErr := res.verifyRowWidth(name.String(), 1); widthErr != nil {
+		return widthErr
+	}
 	store.lock.Lock()
 	idIndex := store.index
 	missingIDs := []int64{}
@@ -1007,6 +1010,9 @@ func (ds *DataStoreSet) maxIDOrSizeChanged(ctx context.Context, name TableName) 
 	if err != nil {
 		return false, err
 	}
+	if widthErr := res.verifyRowWidth(name.String(), 2); widthErr != nil {
+		return false, widthErr
+	}
 
 	store := ds.get(name)
 	var maxID int64
@@ -1047,6 +1053,9 @@ func (ds *DataStoreSet) skipTableUpdate(store *DataStore) bool {
 func (ds *DataStoreSet) updateTimeperiodsData(ctx context.Context, dataOffset int, store *DataStore, res ResultSet, columns ColumnList) (err error) {
 	if ds.skipTableUpdate(store) {
 		return nil
+	}
+	if widthErr := res.verifyRowWidth(store.table.name.String(), len(columns)+dataOffset); widthErr != nil {
+		return widthErr
 	}
 	changedTimeperiods := make(map[string]bool)
 

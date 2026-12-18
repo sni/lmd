@@ -420,6 +420,10 @@ func (d *DataStore) tryFilterIndexData(filter []*Filter, fn getPreFilteredDataFi
 }
 
 func (d *DataStore) prepareDataUpdateSet(dataOffset int, res ResultSet, columns ColumnList) (updateSet []*ResultPrepared, err error) {
+	if widthErr := res.verifyRowWidth(d.table.name.String(), len(columns)+dataOffset); widthErr != nil {
+		return nil, widthErr
+	}
+
 	updateSet = make([]*ResultPrepared, 0, len(res))
 
 	// compare last check date and only update large strings if the last check date has changed

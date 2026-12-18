@@ -197,6 +197,10 @@ func (s *SyncStrategyLastCheck) updateFullScan(ctx context.Context, store *DataS
 
 // getMissingTimestamps returns list of last_check dates which can be used to delta update.
 func (s *SyncStrategyLastCheck) getMissingTimestamps(ctx context.Context, store *DataStore, res ResultSet, columns ColumnList, updateThr int64) (missing []int64, err error) {
+	if widthErr := res.verifyRowWidth(store.table.name.String(), len(columns)); widthErr != nil {
+		return nil, widthErr
+	}
+
 	store.lock.RLock()
 	peer := s.store.peer
 	data := store.data
