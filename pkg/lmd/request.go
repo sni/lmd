@@ -787,7 +787,16 @@ func (req *Request) ParseRequestHeaderLine(line []byte, options ParseOptions) (e
 	}
 	args := bytes.TrimLeft(matched[1], " ")
 
-	switch string(bytes.ToLower(matched[0])) {
+	keyword := string(bytes.ToLower(matched[0]))
+	// command requests have no table; filter/stats headers would dereference TableNone
+	if req.Command != "" {
+		switch keyword {
+		case "filter", "stats", "statsand", "statsor", "waitcondition", "waitconditionand", "waitconditionor":
+			return fmt.Errorf("header %s is not allowed on command requests", keyword)
+		}
+	}
+
+	switch keyword {
 	case "filter":
 		err = ParseFilter(args, req.Table, &req.Filter, options)
 		req.NumFilter++

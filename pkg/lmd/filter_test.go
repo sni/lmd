@@ -76,6 +76,15 @@ func TestRegexpDetection(t *testing.T) {
 	}
 }
 
+func TestParseUnregisteredTable(t *testing.T) {
+	filters := &[]*Filter{}
+	require.Error(t, ParseFilter([]byte("name = test"), TableNone, filters, ParseDefault))
+
+	stats := &[]*Filter{}
+	require.Error(t, ParseStats([]byte("state = 0"), TableNone, stats, ParseDefault))
+	require.Error(t, ParseStats([]byte("avg state"), TableNone, stats, ParseDefault))
+}
+
 func TestServiceMemberListFilter(t *testing.T) {
 	value := []ServiceMember{
 		{"host1", "svcA"},

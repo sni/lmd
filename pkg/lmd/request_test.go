@@ -194,6 +194,37 @@ COMMAND [1473627610] SCHEDULE_FORCED_SVC_CHECK;demo;Web2;1473627610`))
 	assert.Equal(t, "COMMAND [1473627610] SCHEDULE_FORCED_SVC_CHECK;demo;Web2;1473627610", req.Command)
 }
 
+func TestRequestCommandRejectsTableHeaders(t *testing.T) {
+	lmd := createTestLMDInstance()
+	headers := []string{
+		"Filter: name = testhost",
+		"Stats: state = 0",
+		"WaitCondition: name = testhost",
+		"StatsAnd: 0",
+		"StatsOr: 0",
+		"WaitConditionAnd: 0",
+		"WaitConditionOr: 0",
+	}
+	for _, header := range headers {
+		query := "COMMAND [1234567890] ADD_HOST_COMMENT;testhost;testauthor;testcomment\n" + header + "\n\n"
+		_, _, err := NewRequestFromString(t.Context(), lmd, &query, ParseDefault)
+		require.Error(t, err, header)
+		assert.Contains(t, err.Error(), "not allowed on command requests", header)
+	}
+
+	for _, query := range []string{
+		"COMMAND [1234567890] ADD_HOST_COMMENT;testhost;testauthor;testcomment\n\n",
+		"COMMAND [1234567890] ADD_HOST_COMMENT;testhost;testauthor;testcomment\nBackends: mockid0\nAuthUser: testuser\nOutputFormat: wrapped_json\nResponseHeader: fixed16\n\n",
+	} {
+		_, _, err := NewRequestFromString(t.Context(), lmd, &query, ParseDefault)
+		require.NoError(t, err, query)
+	}
+
+	query := "GET hosts\nFilter: name = testhost\n\n"
+	_, _, err := NewRequestFromString(t.Context(), lmd, &query, ParseDefault)
+	require.NoError(t, err)
+}
+
 type ErrorRequest struct {
 	Request string
 	Error   string
