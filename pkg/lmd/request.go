@@ -658,12 +658,10 @@ func (req *Request) buildDistributedRequestData(subBackends []string) (requestDa
 	// No header row
 	requestData["sendcolumnsheader"] = false
 
-	// Columns need to be defined or else response will add them
+	// Columns are optional; omitting them lets the receiver default to all table columns.
 	isStatsRequest := len(req.Stats) != 0
 	if len(req.Columns) != 0 {
 		requestData["columns"] = req.Columns
-	} else if !isStatsRequest {
-		panic("columns undefined for dispatched request")
 	}
 
 	// Filter
