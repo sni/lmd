@@ -8,6 +8,17 @@ import (
 // ResultSet is a list of result rows.
 type ResultSet [][]any
 
+// verifyRowWidth checks that every row has the expected number of columns.
+func (res *ResultSet) verifyRowWidth(table string, expected int) error {
+	for i, row := range *res {
+		if len(row) != expected {
+			return fmt.Errorf("%s result set verification failed: len mismatch in row %d, expected %d columns and got %d", table, i, expected, len(row))
+		}
+	}
+
+	return nil
+}
+
 // ResultSetStats contains a result from a stats query.
 type ResultSetStats struct {
 	Stats       map[string][]*Filter

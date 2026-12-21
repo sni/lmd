@@ -81,3 +81,31 @@ func TestDSDowntimesComments(t *testing.T) {
 	err = cleanup()
 	require.NoError(t, err)
 }
+
+func TestUpdatePathsRejectShortRows(t *testing.T) {
+	lmd := createTestLMDInstance()
+	peer := NewPeer(lmd, &Connection{Source: []string{"127.0.0.1:1"}, Name: "TestPeer", ID: "testid"})
+
+	assertShortRow := func(table TableName, offset int, row []any) {
+		t.Helper()
+		store := NewDataStore(Objects.Tables[table], peer)
+		_, err := store.prepareDataUpdateSet(offset, ResultSet{row}, store.dynamicColumnCache)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "len mismatch")
+	}
+	assertShortRow(TableHosts, 1, []any{})
+	assertShortRow(TableServices, 2, []any{1.0})
+
+	dataSet := NewDataStoreSet(peer)
+	timeperiods := NewDataStore(Objects.Tables[TableTimeperiods], peer)
+	err := dataSet.updateTimeperiodsData(t.Context(), 1, timeperiods, ResultSet{{}}, timeperiods.dynamicColumnCache)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "len mismatch")
+
+	hosts := NewDataStore(Objects.Tables[TableHosts], peer)
+	columns := ColumnList{Objects.Tables[TableHosts].GetColumn("last_check")}
+	strategy := SyncStrategyLastCheck{store: dataSet}
+	_, err = strategy.getMissingTimestamps(t.Context(), hosts, ResultSet{{}}, columns, 1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "len mismatch")
+}
