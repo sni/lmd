@@ -303,6 +303,28 @@ func (req *Request) commandString() (str string) {
 	return str
 }
 
+const (
+	// MaxQuerySortCount caps sort fields per request to prevent sort amplification.
+	MaxQuerySortCount = 200
+
+	// MaxColumnCount caps requested columns per request; Livestatus tables have under 100 columns.
+	MaxColumnCount = 200
+)
+
+// checkQueryShape enforces the per-request filter, sort and column limits.
+func (req *Request) checkQueryShape(maxFilter int) error {
+	switch {
+	case maxFilter > 0 && req.NumFilter > maxFilter:
+		return fmt.Errorf("bad request: maximum number of query filter reached")
+	case len(req.Sort) > MaxQuerySortCount:
+		return fmt.Errorf("bad request: maximum number of sort fields reached")
+	case len(req.Columns) > MaxColumnCount:
+		return fmt.Errorf("bad request: maximum number of columns reached")
+	}
+
+	return nil
+}
+
 // NewRequest reads a buffer and creates a new request object.
 // It returns the request along with the number of bytes read and any error.
 func NewRequest(ctx context.Context, lmd *Daemon, buf *bufio.Reader, options ParseOptions) (req *Request, size int, err error) {
@@ -357,8 +379,8 @@ func NewRequest(ctx context.Context, lmd *Daemon, buf *bufio.Reader, options Par
 		if perr != nil {
 			return nil, 0, fmt.Errorf("bad request: %s in: %s", perr.Error(), line)
 		}
-		if lmd.Config.MaxQueryFilter > 0 && req.NumFilter > lmd.Config.MaxQueryFilter {
-			return nil, 0, fmt.Errorf("bad request: maximum number of query filter reached")
+		if shapeErr := req.checkQueryShape(lmd.Config.MaxQueryFilter); shapeErr != nil {
+			return nil, 0, shapeErr
 		}
 		if errors.Is(berr, io.EOF) {
 			req.KeepAlive = false
@@ -636,12 +658,10 @@ func (req *Request) buildDistributedRequestData(subBackends []string) (requestDa
 	// No header row
 	requestData["sendcolumnsheader"] = false
 
-	// Columns need to be defined or else response will add them
+	// Columns are optional; omitting them lets the receiver default to all table columns.
 	isStatsRequest := len(req.Stats) != 0
 	if len(req.Columns) != 0 {
 		requestData["columns"] = req.Columns
-	} else if !isStatsRequest {
-		panic("columns undefined for dispatched request")
 	}
 
 	// Filter
@@ -765,7 +785,16 @@ func (req *Request) ParseRequestHeaderLine(line []byte, options ParseOptions) (e
 	}
 	args := bytes.TrimLeft(matched[1], " ")
 
-	switch string(bytes.ToLower(matched[0])) {
+	keyword := string(bytes.ToLower(matched[0]))
+	// command requests have no table; filter/stats headers would dereference TableNone
+	if req.Command != "" {
+		switch keyword {
+		case "filter", "stats", "statsand", "statsor", "waitcondition", "waitconditionand", "waitconditionor":
+			return fmt.Errorf("header %s is not allowed on command requests", keyword)
+		}
+	}
+
+	switch keyword {
 	case "filter":
 		err = ParseFilter(args, req.Table, &req.Filter, options)
 		req.NumFilter++

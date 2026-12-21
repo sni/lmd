@@ -161,7 +161,7 @@ func (p *Peer) restv1Do(ctx context.Context, path string, attrs []string, filter
 		return nil, 0, &PeerError{msg: fmt.Sprintf("rest request failed: %s", err.Error()), kind: ConnectionError, srcErr: err}
 	}
 	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readAllLimited(resp.Body)
 	size = len(respBytes)
 	if err != nil {
 		return nil, size, &PeerError{msg: fmt.Sprintf("rest response read failed: %s", err.Error()), kind: ConnectionError, srcErr: err}
@@ -500,7 +500,7 @@ func (p *Peer) restv1QueryStatus(ctx context.Context, req *Request, start time.T
 		return nil, nil, &PeerError{msg: fmt.Sprintf("rest status request failed: %s", err.Error()), kind: ConnectionError, srcErr: err}
 	}
 	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readAllLimited(resp.Body)
 	size := len(respBytes)
 	if err != nil {
 		return nil, nil, &PeerError{msg: fmt.Sprintf("rest status read failed: %s", err.Error()), kind: ConnectionError, srcErr: err}

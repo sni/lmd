@@ -736,12 +736,12 @@ func NewLMDHTTPClient(tlsConfig *tls.Config, proxy string, connectTimeout time.D
 				return errors.New("refusing redirect outside backend origin")
 			}
 			if strings.Contains(req.URL.RawQuery, "/omd/error.py%3fcode=500") {
-				log.Warnf("HTTP request redirected to %s which indicates an internal error in the backend", req.URL.String())
+				log.Warnf("HTTP request redirected to %s which indicates an internal error in the backend", redactURLUserinfo(req.URL.String()))
 
 				return http.ErrUseLastResponse
 			}
 			if strings.Contains(req.URL.Path, "/thruk/cgi-bin/login.cgi") {
-				log.Warnf("HTTP request redirected to %s, this indicates an issue with authentication", req.URL.String())
+				log.Warnf("HTTP request redirected to %s, this indicates an issue with authentication", redactURLUserinfo(req.URL.String()))
 
 				return http.ErrUseLastResponse
 			}
@@ -981,7 +981,7 @@ func getMinimalTLSConfig(localConfig *Config) *tls.Config {
 	}
 	if localConfig.TLSMinVersion != "" {
 		tlsMinVersion, err := parseTLSMinVersion(localConfig.TLSMinVersion)
-		if err != nil {
+		if err == nil {
 			config.MinVersion = tlsMinVersion
 		}
 	}
@@ -991,7 +991,7 @@ func getMinimalTLSConfig(localConfig *Config) *tls.Config {
 
 func fmtHTTPerr(req *http.Request, err error) string {
 	if req != nil {
-		return fmt.Sprintf("%s: %v", req.URL.String(), err)
+		return fmt.Sprintf("%s: %v", redactURLUserinfo(req.URL.String()), err)
 	}
 
 	return err.Error()
