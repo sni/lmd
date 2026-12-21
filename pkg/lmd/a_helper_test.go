@@ -360,7 +360,8 @@ func StartTestPeerExtra(tb testing.TB, numPeers, numHosts, numServices int, extr
 	peer = NewPeer(lmd, &Connection{Source: []string{"doesnotexist", "test.sock"}, Name: "TestPeer", ID: "testid"})
 
 	// wait till backend is available
-	waitUntil := time.Now().Add(10 * time.Second)
+	// 20s bound: startup can be longer under -race
+	waitUntil := time.Now().Add(20 * time.Second)
 	for {
 		err := peer.initAllTables(context.TODO())
 		if err == nil {

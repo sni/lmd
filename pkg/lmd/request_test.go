@@ -71,6 +71,26 @@ func TestRequestMaxQuerySize(t *testing.T) {
 	assert.Len(t, req.Filter, 1)
 }
 
+// Column-less distributed requests must not panic; the receiver defaults to all columns.
+func TestDistributedColumnlessRequest(t *testing.T) {
+	lmd := createTestLMDInstance()
+	req, _, err := NewRequest(t.Context(), lmd, bufio.NewReader(strings.NewReader("GET hosts\n\n")), ParseDefault)
+	require.NoError(t, err)
+	require.Empty(t, req.Columns)
+
+	requestData := req.buildDistributedRequestData([]string{"mockid0"})
+	assert.NotContains(t, requestData, "columns")
+
+	body, err := json.Marshal(requestData)
+	require.NoError(t, err)
+	var remoteData map[string]any
+	require.NoError(t, json.Unmarshal(body, &remoteData))
+
+	remoteReq, err := parseRequestDataToRequest(remoteData, lmd.Config.MaxQuerySize)
+	require.NoError(t, err)
+	assert.Equal(t, req.RequestColumns, remoteReq.RequestColumns)
+}
+
 func TestRequestHeaderTable(t *testing.T) {
 	lmd := createTestLMDInstance()
 	buf := bufio.NewReader(bytes.NewBufferString("GET hosts\n"))
@@ -192,6 +212,37 @@ COMMAND [1473627610] SCHEDULE_FORCED_SVC_CHECK;demo;Web2;1473627610`))
 	require.NoError(t, err)
 	assert.Equal(t, 67, size)
 	assert.Equal(t, "COMMAND [1473627610] SCHEDULE_FORCED_SVC_CHECK;demo;Web2;1473627610", req.Command)
+}
+
+func TestRequestCommandRejectsTableHeaders(t *testing.T) {
+	lmd := createTestLMDInstance()
+	headers := []string{
+		"Filter: name = testhost",
+		"Stats: state = 0",
+		"WaitCondition: name = testhost",
+		"StatsAnd: 0",
+		"StatsOr: 0",
+		"WaitConditionAnd: 0",
+		"WaitConditionOr: 0",
+	}
+	for _, header := range headers {
+		query := "COMMAND [1234567890] ADD_HOST_COMMENT;testhost;testauthor;testcomment\n" + header + "\n\n"
+		_, _, err := NewRequestFromString(t.Context(), lmd, &query, ParseDefault)
+		require.Error(t, err, header)
+		assert.Contains(t, err.Error(), "not allowed on command requests", header)
+	}
+
+	for _, query := range []string{
+		"COMMAND [1234567890] ADD_HOST_COMMENT;testhost;testauthor;testcomment\n\n",
+		"COMMAND [1234567890] ADD_HOST_COMMENT;testhost;testauthor;testcomment\nBackends: mockid0\nAuthUser: testuser\nOutputFormat: wrapped_json\nResponseHeader: fixed16\n\n",
+	} {
+		_, _, err := NewRequestFromString(t.Context(), lmd, &query, ParseDefault)
+		require.NoError(t, err, query)
+	}
+
+	query := "GET hosts\nFilter: name = testhost\n\n"
+	_, _, err := NewRequestFromString(t.Context(), lmd, &query, ParseDefault)
+	require.NoError(t, err)
 }
 
 type ErrorRequest struct {

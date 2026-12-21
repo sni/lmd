@@ -308,8 +308,13 @@ func ParseFilter(value []byte, table TableName, stack *[]*Filter, options ParseO
 		return err
 	}
 
+	tableObj := Objects.Tables[table]
+	if tableObj == nil {
+		return fmt.Errorf("filter on unregistered table %d", table)
+	}
+
 	// convert value to type of column
-	col := Objects.Tables[table].GetColumnWithFallback(string(tmp[0]))
+	col := tableObj.GetColumnWithFallback(string(tmp[0]))
 	filter := &Filter{
 		operator:       operator,
 		column:         col,
@@ -605,7 +610,12 @@ func ParseStats(value []byte, table TableName, stack *[]*Filter, options ParseOp
 		return nil
 	}
 
-	col := Objects.Tables[table].GetColumnWithFallback(string(tmp[1]))
+	tableObj := Objects.Tables[table]
+	if tableObj == nil {
+		return fmt.Errorf("stats on unregistered table %d", table)
+	}
+
+	col := tableObj.GetColumnWithFallback(string(tmp[1]))
 	stats := &Filter{
 		column:         col,
 		statsType:      statsOp,

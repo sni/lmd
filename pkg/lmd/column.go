@@ -2,6 +2,8 @@ package lmd
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -16,6 +18,29 @@ type VirtualColumnMapEntry struct {
 	statusKey   PeerStatusKey
 }
 
+var urlInTextRe = regexp.MustCompile(`https?://\S+`)
+
+// redactURLUserinfo removes the userinfo from a URL, or from every URL
+// embedded in arbitrary text (e.g. http.Client.Do error strings).
+// shortcut: trailing punctuation like ",;:.'` is not part of the URL;
+// drop more only if a real URL ends that way.
+func redactURLUserinfo(text string) string {
+	if !strings.Contains(text, "@") {
+		return text
+	}
+
+	return urlInTextRe.ReplaceAllStringFunc(text, func(token string) string {
+		urlStr := strings.TrimRight(token, `",;:'`)
+		parsed, err := url.Parse(urlStr)
+		if err != nil || parsed.User == nil {
+			return token
+		}
+		parsed.User = nil
+
+		return parsed.String() + token[len(urlStr):]
+	})
+}
+
 // VirtualColumnList maps the virtual columns with the peer status map entry.
 // Must have either a StatusKey or a ResolveFunc set.
 var VirtualColumnList = []VirtualColumnMapEntry{
@@ -26,7 +51,7 @@ var VirtualColumnList = []VirtualColumnMapEntry{
 	{name: "parent", statusKey: PeerParent},
 
 	// fetched on the fly
-	{name: "addr", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.peerAddr.Get() }},
+	{name: "addr", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return redactURLUserinfo(p.peerAddr.Get()) }},
 	{name: "status", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.peerState.Get() }},
 	{name: "bytes_send", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.bytesSend.Load() }},
 	{name: "bytes_received", resolveFunc: func(p *Peer, _ *DataRow, _ *Column) any { return p.bytesReceived.Load() }},

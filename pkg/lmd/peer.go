@@ -78,6 +78,18 @@ const (
 // RowResultCB is a callback called for each result row.
 type RowResultCB func(row []any, numBytes int) error
 
+func readAllLimited(reader io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, int64(MaxJSONResponseSize)+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > int64(MaxJSONResponseSize) {
+		return nil, fmt.Errorf("response size exceeds maximum allowed size: %d", int64(MaxJSONResponseSize))
+	}
+
+	return data, nil
+}
+
 // Peer is the object which handles collecting and updating data and connections.
 type Peer struct { //nolint:govet // not fieldalignment relevant
 	noCopy          noCopy
@@ -455,6 +467,11 @@ func (p *Peer) setHTTPClient() {
 	}
 	client := NewLMDHTTPClient(tlsConfig, p.config.Proxy, time.Duration(p.lmd.Config.ConnectTimeout)*time.Second)
 	client.Timeout = time.Duration(p.lmd.Config.NetTimeout) * time.Second
+
+	// give initial sync more time
+	if p.peerState.Get() == PeerStatusSyncing {
+		client.Timeout *= 2
+	}
 
 	logWith(p).Debugf("set new http client cache")
 	p.cache.HTTPClient = client
@@ -1131,8 +1148,14 @@ func closeWrite(conn net.Conn) (err error) {
 }
 
 func (p *Peer) socketSendQuery(query string, conn net.Conn) (int, error) {
+	// give initial sync more time
+	timeout := p.lmd.Config.NetTimeout
+	if p.peerState.Get() == PeerStatusSyncing {
+		timeout *= 2
+	}
+
 	// set read timeout
-	err := conn.SetDeadline(time.Now().Add(time.Duration(p.lmd.Config.NetTimeout) * time.Second))
+	err := conn.SetDeadline(time.Now().Add(time.Duration(timeout) * time.Second))
 	if err != nil {
 		return 0, fmt.Errorf("conn.SetDeadline: %w", err)
 	}
@@ -1304,7 +1327,7 @@ func (p *Peer) tryConnection(req *Request, source []string) (conn net.Conn, conn
 		if err == nil {
 			promPeerConnections.WithLabelValues(p.Name).Inc()
 			if num > 0 {
-				logWith(p).Infof("active source changed to %s", peerAddr)
+				logWith(p).Infof("active source changed to %s", redactURLUserinfo(peerAddr))
 				p.resetFlags()
 			}
 
@@ -1321,10 +1344,10 @@ func (p *Peer) tryConnection(req *Request, source []string) (conn net.Conn, conn
 func (p *Peer) openConnection(peerAddr string, connType ConnectionType) (conn net.Conn, err error) {
 	switch connType {
 	case ConnTypeTCP:
-		logWith(p).Tracef("doing tcp connection test: %s", peerAddr)
+		logWith(p).Tracef("doing tcp connection test: %s", redactURLUserinfo(peerAddr))
 		conn, err = net.DialTimeout("tcp", peerAddr, time.Duration(p.lmd.Config.ConnectTimeout)*time.Second)
 	case ConnTypeUnix:
-		logWith(p).Tracef("doing socket connection test: %s", peerAddr)
+		logWith(p).Tracef("doing socket connection test: %s", redactURLUserinfo(peerAddr))
 		conn, err = net.DialTimeout("unix", peerAddr, time.Duration(p.lmd.Config.ConnectTimeout)*time.Second)
 	case ConnTypeTLS:
 		tlsConfig, cErr := p.getTLSClientConfig()
@@ -1333,7 +1356,7 @@ func (p *Peer) openConnection(peerAddr string, connType ConnectionType) (conn ne
 		} else {
 			dialer := new(net.Dialer)
 			dialer.Timeout = time.Duration(p.lmd.Config.ConnectTimeout) * time.Second
-			logWith(p).Tracef("doing tls connection test: %s", peerAddr)
+			logWith(p).Tracef("doing tls connection test: %s", redactURLUserinfo(peerAddr))
 			conn, err = tls.DialWithDialer(dialer, "tcp", peerAddr, tlsConfig)
 		}
 	case ConnTypeHTTP:
@@ -1441,8 +1464,8 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 		logContext = append(logContext, req)
 	}
 
-	logWith(logContext...).Debugf("connection error %s: %s", p.peerAddr.Get(), err)
-	p.lastError.Set(strings.TrimSpace(err.Error()))
+	logWith(logContext...).Debugf("connection error %s: %s", redactURLUserinfo(p.peerAddr.Get()), err)
+	p.lastError.Set(redactURLUserinfo(strings.TrimSpace(err.Error())))
 	p.errorCount.Add(1)
 
 	numSources := len(source)
@@ -1473,7 +1496,7 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 	lastOnline := p.lastOnline.Get()
 	logWith(logContext...).Debugf("last online: %s", timeOrNever(lastOnline))
 	if lastOnline < now-float64(p.lmd.Config.StaleBackendTimeout) || (p.errorCount.Load() > int64(numAllSources) && lastOnline <= 0) {
-		if peerState != PeerStatusDown && peerState != PeerStatusSyncing {
+		if peerState != PeerStatusDown && !p.errorLogged.Load() {
 			logWith(logContext...).Infof("site state changed %s -> offline: %s", peerState.String(), err.Error())
 			p.errorLogged.Store(true)
 		}
@@ -1483,7 +1506,7 @@ func (p *Peer) setNextAddrFromErr(err error, req *Request, source []string) {
 	}
 
 	if numAllSources > 1 {
-		logWith(logContext...).Debugf("trying next one: %s", p.peerAddr.Get())
+		logWith(logContext...).Debugf("trying next one: %s", redactURLUserinfo(p.peerAddr.Get()))
 	}
 }
 
@@ -2186,8 +2209,10 @@ func (p *Peer) extractHTTPResponse(req *Request, response *http.Response, clb Ro
 			return contents, fmt.Errorf("io error: %s", err.Error())
 		}
 	} else {
-		contents, err = io.ReadAll(response.Body)
+		contents, err = readAllLimited(response.Body)
 		if err != nil {
+			_ = response.Body.Close()
+
 			return contents, fmt.Errorf("io error: %s", err.Error())
 		}
 	}
@@ -2395,7 +2420,7 @@ func logPanicExitPeer(peer *Peer) {
 func (p *Peer) logPeerStatus(logger func(string, ...any)) {
 	peerFlags := OptionalFlags(atomic.LoadUint32(&p.flags))
 	peerState := p.peerState.Get()
-	logger("PeerAddr:              %s", p.peerAddr.Get())
+	logger("PeerAddr:              %s", redactURLUserinfo(p.peerAddr.Get()))
 	logger("Idling:                %v", p.idling.Load())
 	logger("Paused:                %v", p.paused.Load())
 	logger("ResponseTime:          %.3fs", p.responseTime.Get())
@@ -2419,6 +2444,7 @@ func (p *Peer) getTLSClientConfig() (*tls.Config, error) {
 	}
 
 	if p.config.TLSSkipVerify > 0 || p.lmd.Config.SkipSSLCheck > 0 {
+		//nolint:gosec // the config explicitly turns certificate verification off
 		config.InsecureSkipVerify = true
 	}
 
@@ -2895,16 +2921,17 @@ func (p *Peer) logHTTPResponse(query *Request, res *http.Response, contents []by
 	}
 
 	logWith(p, query).Tracef("***************** HTTP Response *****************")
-	responseBytes, err := httputil.DumpResponse(res, len(contents) == 0)
+	responseBytes, err := httputil.DumpResponse(res, false)
 	if err != nil {
 		logWith(p, query).Debugf("failed to dump http response: %s", err)
 	}
 	if len(contents) > 0 {
 		responseBytes = append(responseBytes, contents...)
-	}
-	contents, err = io.ReadAll(res.Body)
-	if err == nil {
-		responseBytes = append(responseBytes, contents...)
+	} else {
+		contents, err = readAllLimited(res.Body)
+		if err == nil {
+			responseBytes = append(responseBytes, contents...)
+		}
 	}
 
 	logWith(p, query).Tracef("%s", string(responseBytes))
@@ -2913,7 +2940,7 @@ func (p *Peer) logHTTPResponse(query *Request, res *http.Response, contents []by
 // extra json data from cli response
 // returns the actual header along with the json data as bytes.
 func (p *Peer) extractThrukHTTPResponseTriple(headerBytes []byte, conn io.ReadCloser) (data []byte, readBuffer io.ReadCloser, err error) {
-	data, err = io.ReadAll(conn)
+	data, err = readAllLimited(conn)
 	if err != nil && errors.Is(err, io.EOF) {
 		err = nil
 	}

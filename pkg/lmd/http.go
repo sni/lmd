@@ -85,8 +85,8 @@ func (c *HTTPServerController) queryTable(ctx context.Context, wrt http.Response
 
 	// Fetch backend data
 	req.lmd = c.lmd
-	if c.lmd.Config.MaxQueryFilter > 0 && req.NumFilter > c.lmd.Config.MaxQueryFilter {
-		c.errorOutput(fmt.Errorf("bad request: maximum number of query filter reached"), wrt)
+	if shapeErr := req.checkQueryShape(c.lmd.Config.MaxQueryFilter); shapeErr != nil {
+		c.errorOutput(shapeErr, wrt)
 
 		return
 	}

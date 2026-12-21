@@ -27,7 +27,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -665,7 +664,7 @@ func (p *Peer) restv1DoCommand(ctx context.Context, path string, body map[string
 		return &PeerError{msg: fmt.Sprintf("rest command request failed: %s", err.Error()), kind: ConnectionError, srcErr: err}
 	}
 	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := readAllLimited(resp.Body)
 	if err != nil {
 		return &PeerError{msg: fmt.Sprintf("rest command response read failed: %s", err.Error()), kind: ConnectionError, srcErr: err}
 	}

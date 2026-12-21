@@ -44,6 +44,26 @@ func TestColumnList(t *testing.T) {
 	assert.Equal(t, "Test1, Test2", cl.String())
 }
 
+func TestRedactURLUserinfo(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"userinfo stripped", `Post "https://user:pass@host/v1": dial tcp: lookup host`, `Post "https://host/v1": dial tcp: lookup host`},
+		{"bare url with userinfo", "https://user:pass@host/v1", "https://host/v1"},
+		{"no userinfo", "https://host/v1", "https://host/v1"},
+		{"no url", "%% not a url %%", "%% not a url %%"},
+		{"plain text with @", "send mail to a@b.c now", "send mail to a@b.c now"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, redactURLUserinfo(tt.in))
+		})
+	}
+}
+
 func TestColumnEmpty(t *testing.T) {
 	col := Column{Name: "Test1", DataType: IntCol}
 	assert.Equal(t, -1, col.GetEmptyValue())
